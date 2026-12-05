@@ -1,0 +1,140 @@
+name: Kaser Lab Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag'
+        required: true
+        default: 'lab-v0.1'
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  RUSTC_BOOTSTRAP: "1"
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.run_id) || github.ref }}
+  # Let an in-progress main publication finish before the next main run.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: /tmp/sccache
+      SCCACHE_CACHE_SIZE: 2G
+    
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+      
+      - name: Set up Node for the KernelSU WebUI
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: kernelsu/webui/package-lock.json
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6.4.1
+      
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        id: rust
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Setup Android SDK and NDK
+        run: |
+          sdk=$(sed -n 's/^clashCompileSdk=//p' gradle.properties)
+          minor=$(sed -n 's/^clashCompileSdkMinor=//p' gradle.properties)
+          platform="android-${sdk:?Missing clashCompileSdk}.${minor:?Missing clashCompileSdkMinor}"
+          if [[ ! -f "$ANDROID_HOME/platforms/$platform/android.jar" ]]; then
+            sdkmanager "platforms;$platform"
+          fi
+          revision=$(sed -n 's/^clashNdkVersion=//p' gradle.properties)
+          : "${revision:?Missing clashNdkVersion in gradle.properties}"
+          ndk="$ANDROID_HOME/ndk/$revision"
+          if [[ ! -f "$ndk/source.properties" ]]; then
+            sdkmanager "ndk;$revision"
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$ndk" >> "$GITHUB_ENV"
+
+      - uses: taiki-e/install-action@v2.90.11
+        with:
+          tool: cargo-ndk,just,sccache
+
+      - name: Restore the shared compiler cache
+        id: sccache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: android-sccache-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('uniffi/Cargo.lock', 'kernelsu/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            android-sccache-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('uniffi/Cargo.lock', 'kernelsu/Cargo.lock') }}-
+            android-sccache-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-
+
+      - name: Build Rust workspaces with a shared Cargo target directory
+        run: echo "CARGO_BUILD_TARGET_DIR=$RUNNER_TEMP/cargo-target" >> "$GITHUB_ENV"
+
+      - name: Identify binding generator inputs
+        id: generator
+        run: |
+          echo "sources=$(git rev-parse HEAD:uniffi)" >> "$GITHUB_OUTPUT"
+          echo "cargo-ndk=$(cargo ndk --version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache generated Kotlin bindings
+        id: bindings
+        uses: actions/cache@v6.1.0
+        with:
+          path: core/src/main/java/uniffi
+          key: bindings-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ steps.generator.outputs.cargo-ndk }}-${{ steps.generator.outputs.sources }}-${{ hashFiles('.cargo/**', 'justfile', 'gradle.properties', '.github/workflows/ci.yml') }}
+
+      - name: Generate Rust bindings
+        if: steps.bindings.outputs.cache-hit != 'true'
+        run: just generate-bindings --locked
+
+      - name: Build Kaser Lab arm64 release APK
+        run: ./gradlew --build-cache -PphoneArm64=true :app:assembleRelease
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          f=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          echo "built: $f"
+          cp "$f" out/KaserLab-arm64.apk
+          ls -la out
+
+      - name: Show local compiler cache statistics
+        run: sccache --show-stats
+
+      - name: Save the shared compiler cache
+        if: steps.sccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: ${{ steps.sccache.outputs.cache-primary-key }}
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release create "$TAG" out/KaserLab-arm64.apk --repo "$GITHUB_REPOSITORY" --title "Kaser Lab $TAG" --notes "Experimental Rust-core build (clash-rs). Separate app, installs next to Kaser VPN." --prerelease
