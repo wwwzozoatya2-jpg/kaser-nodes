@@ -144,6 +144,33 @@ jobs:
           done
           ls -la out
 
+      - name: Make in-app update manifest
+        run: |
+          AAPT=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          export AAPT
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess
+          files = {"arm64-v8a": "KaserLab-arm64.apk", "armeabi-v7a": "KaserLab-arm7.apk", "x86_64": "KaserLab-x86_64.apk"}
+          assets = {}
+          code = None
+          name = None
+          for abi, fn in files.items():
+              path = os.path.join("out", fn)
+              if not os.path.isfile(path):
+                  continue
+              out = subprocess.check_output([os.environ["AAPT"], "dump", "badging", path], text=True)
+              m = re.search(r"versionCode='(\d+)' versionName='([^']*)'", out)
+              c, n = int(m.group(1)), m.group(2)
+              if code is None:
+                  code, name = c, n
+              assert c == code, "versionCode differs between ABIs"
+              data = open(path, "rb").read()
+              assets[abi] = {"file": fn, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+          manifest = {"channel": "testing", "tag": "latest", "applicationId": "com.kaser.vpn.lab", "versionCode": code, "versionName": name, "notes": "Kaser Lab update", "assets": assets}
+          json.dump(manifest, open("out/update.json", "w"), indent=1)
+          print(json.dumps(manifest, indent=1))
+          PY
+
       - name: Show local compiler cache statistics
         run: sccache --show-stats
 
@@ -160,3 +187,5 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           gh release create "$TAG" out/*.apk --repo "$GITHUB_REPOSITORY" --title "Kaser Lab $TAG" --notes "Experimental Rust-core build (clash-rs). Separate app, installs next to Kaser VPN." --prerelease
+          gh release delete latest --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create latest out/*.apk out/update.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Kaser Lab (latest, used by in-app updates)" --notes "Always the newest Kaser Lab build. The app reads update.json from here." --prerelease
