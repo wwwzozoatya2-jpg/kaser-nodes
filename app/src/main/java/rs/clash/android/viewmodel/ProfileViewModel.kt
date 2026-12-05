@@ -24,6 +24,7 @@ import rs.clash.android.data.AppData
 import rs.clash.android.model.Profile
 import rs.clash.android.model.ProfileListJson
 import rs.clash.android.model.ProfileType
+import rs.clash.android.panel.KaserPanel
 import rs.clash.android.ui.snackbar.SnackbarController
 import uniffi.clash_android_ffi.DownloadProgress
 import uniffi.clash_android_ffi.DownloadProgressCallback
@@ -360,6 +361,83 @@ class ProfileViewModel(
 				activeDownloads--
 			}
 		}
+	}
+
+	// ---- Kaser panel sync (same device-approval flow as the stable Kaser VPN) ----
+	var panelStatus by mutableStateOf("Not synced yet")
+		private set
+	var panelDeviceId by mutableStateOf("")
+		private set
+	var panelBusy by mutableStateOf(false)
+		private set
+
+	fun syncPanel() {
+		if (panelBusy) return
+		panelBusy = true
+		panelStatus = "Syncing..."
+		viewModelScope.launch {
+			try {
+				val creds = KaserPanel.credentials(prefs)
+				panelDeviceId = creds.first
+				when (val r = withContext(Dispatchers.IO) { KaserPanel.sync(creds) }) {
+					is KaserPanel.Result.Pending ->
+						panelStatus = "Waiting for approval. Send the device ID to the admin, then tap Sync."
+					is KaserPanel.Result.Failure -> panelStatus = r.message
+					is KaserPanel.Result.Links -> applyPanelLinks(r.lines)
+				}
+			} catch (e: CancellationException) {
+				throw e
+			} catch (e: Exception) {
+				panelStatus = "Error: " + (e.message ?: e.javaClass.simpleName).take(200)
+			} finally {
+				panelBusy = false
+			}
+		}
+	}
+
+	private suspend fun applyPanelLinks(lines: List<String>) {
+		val (yaml, count) = KaserPanel.toClashYaml(lines)
+		if (count == 0) {
+			panelStatus = "Approved, but the panel has no supported configs yet."
+			return
+		}
+		val dir = getApplication<Application>().filesDir
+		val target = File(dir, "kaser-panel.yaml")
+		val old = if (target.exists()) target.readText() else null
+		val changed = old != yaml
+		withContext(Dispatchers.IO) {
+			val tmp = File(dir, "kaser-panel.yaml.tmp")
+			tmp.writeText(yaml)
+			try {
+				verifyConfig(tmp.absolutePath)
+			} catch (e: Exception) {
+				tmp.delete()
+				throw InvalidProfile("Converted config was rejected: " + ((e as? EyreException)?.let { formatEyreError(it) } ?: e.message.orEmpty()).take(200))
+			}
+			if (!tmp.renameTo(target)) {
+				tmp.copyTo(target, overwrite = true)
+				tmp.delete()
+			}
+		}
+		val index = profiles.indexOfFirst { it.filePath == target.absolutePath }
+		if (index >= 0) {
+			profiles[index] = profiles[index].copy(fileSize = target.length(), lastUpdated = System.currentTimeMillis())
+			saveProfiles()
+			if (changed && profiles[index].isActive) restartVpnForConfigChange(getApplication())
+		} else {
+			val entry =
+				Profile(
+					name = KaserPanel.PROFILE_NAME,
+					filePath = target.absolutePath,
+					fileSize = target.length(),
+					lastUpdated = System.currentTimeMillis(),
+				)
+			for (i in profiles.indices) if (profiles[i].isActive) profiles[i] = profiles[i].copy(isActive = false)
+			val active = entry.copy(isActive = true)
+			saveProfiles(activePath = active.filePath, list = profiles + active)
+			profiles.add(active)
+		}
+		panelStatus = "Synced: $count configs"
 	}
 
 	fun addRemoteProfile(
