@@ -97,7 +97,14 @@ cargo {
 	environmentalOverrides["RUSTC_BOOTSTRAP"] = "1"
 
 	val phoneArm64 = providers.gradleProperty("phoneArm64").map(String::toBoolean).getOrElse(false)
-	targets = if (phoneArm64) listOf("arm64") else listOf("arm64", "arm", "x86_64")
+	val labAbi = providers.gradleProperty("labAbi").orNull
+	targets =
+		when (labAbi) {
+			"arm64-v8a" -> listOf("arm64")
+			"armeabi-v7a" -> listOf("arm")
+			"x86_64" -> listOf("x86_64")
+			else -> if (phoneArm64) listOf("arm64") else listOf("arm64", "arm", "x86_64")
+		}
     // Cargo keeps line tables here. AGP strips the APK copy; CI archives the originals.
     profile = "release"
 }
