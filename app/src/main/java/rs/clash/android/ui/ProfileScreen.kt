@@ -34,6 +34,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -70,6 +71,7 @@ import com.ramcosta.composedestinations.annotation.RootGraph
 import com.ramcosta.composedestinations.navigation.DestinationsNavigator
 import rs.clash.android.R
 import rs.clash.android.model.ProfileType
+import rs.clash.android.panel.KaserPanel
 import rs.clash.android.ui.components.ActiveProfileCard
 import rs.clash.android.ui.components.ProfileCard
 import rs.clash.android.ui.components.TextInfoDialog
@@ -511,6 +513,17 @@ fun ProfileScreen(
 					}
 					FilledTonalButton(onClick = { vm.syncPanel() }, enabled = !vm.panelBusy, modifier = Modifier.fillMaxWidth()) {
 						Text("Sync")
+					}
+					Text("Family protection (ads and adult sites)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+					Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+						KaserPanel.Level.entries.forEach { level ->
+							FilterChip(
+								selected = vm.panelLevel == level,
+								onClick = { vm.setPanelLevel(level) },
+								enabled = !vm.panelBusy,
+								label = { Text(level.label) },
+							)
+						}
 					}
 				}
 			}
