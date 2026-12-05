@@ -111,15 +111,37 @@ jobs:
         if: steps.bindings.outputs.cache-hit != 'true'
         run: just generate-bindings --locked
 
-      - name: Build Kaser Lab arm64 release APK
-        run: ./gradlew --build-cache -PphoneArm64=true :app:assembleRelease
+      - name: Restore Kaser Lab signing key
+        env:
+          LAB_KEYSTORE_B64: ${{ secrets.LAB_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$LAB_KEYSTORE_B64" ]; then
+            echo "$LAB_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/lab.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/lab.jks" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=kaserlab-store" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=kaser" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=kaserlab-store" >> "$GITHUB_ENV"
+            echo "signing: fixed key restored"
+          else
+            echo "signing: no secret, debug key"
+          fi
 
-      - name: Collect APK
+      - name: Build Kaser Lab release APKs (arm64, arm7, x86_64)
+        env:
+          ANDROID_SPLIT_ABI_ENABLE: "true"
+        run: ./gradlew --build-cache :app:assembleRelease
+
+      - name: Collect APKs
         run: |
           mkdir -p out
-          f=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
-          echo "built: $f"
-          cp "$f" out/KaserLab-arm64.apk
+          find app/build/outputs/apk/release -name '*.apk' -print
+          for f in $(find app/build/outputs/apk/release -name '*.apk'); do
+            case "$f" in
+              *arm64-v8a*) cp "$f" out/KaserLab-arm64.apk ;;
+              *armeabi-v7a*) cp "$f" out/KaserLab-arm7.apk ;;
+              *x86_64*) cp "$f" out/KaserLab-x86_64.apk ;;
+            esac
+          done
           ls -la out
 
       - name: Show local compiler cache statistics
@@ -137,4 +159,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: |
-          gh release create "$TAG" out/KaserLab-arm64.apk --repo "$GITHUB_REPOSITORY" --title "Kaser Lab $TAG" --notes "Experimental Rust-core build (clash-rs). Separate app, installs next to Kaser VPN." --prerelease
+          gh release create "$TAG" out/*.apk --repo "$GITHUB_REPOSITORY" --title "Kaser Lab $TAG" --notes "Experimental Rust-core build (clash-rs). Separate app, installs next to Kaser VPN." --prerelease
