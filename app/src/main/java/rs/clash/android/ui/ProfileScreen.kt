@@ -39,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -492,6 +493,28 @@ fun ProfileScreen(
 					.padding(horizontal = 16.dp, vertical = 8.dp),
 			verticalArrangement = Arrangement.spacedBy(16.dp),
 		) {
+			// Kaser panel card
+			LaunchedEffect(Unit) { vm.syncPanel() }
+			Card(
+				modifier = Modifier.fillMaxWidth(),
+				shape = MaterialTheme.shapes.extraLarge,
+				colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+			) {
+				Column(modifier = Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+					Text("Kaser Panel", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+					Text(vm.panelStatus, style = MaterialTheme.typography.bodyMedium)
+					if (vm.panelDeviceId.isNotEmpty()) {
+						Text("Device ID", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+						SelectionContainer {
+							Text(vm.panelDeviceId, style = MaterialTheme.typography.bodyMedium)
+						}
+					}
+					FilledTonalButton(onClick = { vm.syncPanel() }, enabled = !vm.panelBusy, modifier = Modifier.fillMaxWidth()) {
+						Text("Sync")
+					}
+				}
+			}
+
 			// Current Active Profile Card
 			val active = vm.activeProfile
 			if (active != null) {
