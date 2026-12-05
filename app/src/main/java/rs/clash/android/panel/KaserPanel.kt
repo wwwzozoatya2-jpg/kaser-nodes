@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import android.util.Base64
 import androidx.core.content.edit
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
@@ -89,6 +90,68 @@ internal object KaserPanel {
 		} catch (e: Exception) {
 			Result.Failure("Network error: " + describe(e))
 		}
+	}
+
+	// ---------- family protection (same levels as the stable Kaser VPN) ----------
+
+	enum class Level(
+		val label: String,
+	) {
+		OFF("Off"),
+		LOW("Low"),
+		MEDIUM("Medium"),
+		HIGH("High"),
+	}
+
+	private const val LISTS = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite"
+
+	fun level(prefs: SharedPreferences): Level = Level.entries.firstOrNull { it.name == prefs.getString("panel_level", null) } ?: Level.MEDIUM
+
+	fun setLevel(
+		prefs: SharedPreferences,
+		level: Level,
+	) = prefs.edit { putString("panel_level", level.name) }
+
+	/** Blocking. Fresh copy when online, cached copy otherwise. */
+	private fun fetchList(
+		name: String,
+		cacheDir: File,
+	): List<String> {
+		val cache = File(cacheDir, "kaser-list-$name.txt")
+		val text =
+			try {
+				val c = open("$LISTS/$name.list", "GET")
+				if (c.responseCode !in 200..299) throw java.io.IOException("HTTP ${c.responseCode}")
+				val body = c.inputStream.bufferedReader().readText()
+				c.disconnect()
+				if (body.length > 2_000_000) throw java.io.IOException("too large")
+				cache.writeText(body)
+				body
+			} catch (e: Exception) {
+				if (cache.isFile) cache.readText() else ""
+			}
+		val ok = Regex("[A-Za-z0-9.+*_-]+")
+		return text
+			.lineSequence()
+			.map { it.trim() }
+			.filter { it.isNotEmpty() && !it.startsWith("#") && ok.matches(it) }
+			.take(40000)
+			.toList()
+	}
+
+	/** Domain lists for a level: (ads, adult). Blocking. */
+	fun blocklists(
+		level: Level,
+		cacheDir: File,
+	): Pair<List<String>, List<String>> {
+		val adult = if (level == Level.OFF) emptyList() else fetchList("category-porn", cacheDir)
+		val ads =
+			when (level) {
+				Level.MEDIUM -> fetchList("category-ads", cacheDir)
+				Level.HIGH -> fetchList("category-ads-all", cacheDir)
+				else -> emptyList()
+			}
+		return ads to adult
 	}
 
 	// ---------- links to Clash YAML ----------
@@ -328,7 +391,11 @@ internal object KaserPanel {
 	}
 
 	/** Returns YAML and number of proxies converted. */
-	fun toClashYaml(lines: List<String>): Pair<String, Int> {
+	fun toClashYaml(
+		lines: List<String>,
+		ads: List<String> = emptyList(),
+		adult: List<String> = emptyList(),
+	): Pair<String, Int> {
 		val proxies = ArrayList<LinkedHashMap<String, Any>>()
 		val seen = HashSet<String>()
 		lines.forEachIndexed { i, l ->
@@ -343,11 +410,22 @@ internal object KaserPanel {
 		val sb = StringBuilder()
 		sb.append("mixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nipv6: false\n")
 		sb.append("dns:\n  enable: true\n  ipv6: false\n  nameserver:\n    - 1.1.1.1\n    - 8.8.8.8\n")
+		if (ads.isNotEmpty() || adult.isNotEmpty()) {
+			sb.append("rule-providers:\n")
+			for ((n, list) in listOf("kaser-ads" to ads, "kaser-adult" to adult)) {
+				if (list.isEmpty()) continue
+				sb.append("  $n:\n    type: inline\n    behavior: domain\n    payload:\n")
+				for (d in list) sb.append("      - \"$d\"\n")
+			}
+		}
 		sb.append("proxies:\n")
 		for (p in proxies) emit(p, 2, sb, firstPrefix = "  - ")
 		sb.append("proxy-groups:\n  - name: \"Kaser\"\n    type: select\n    proxies:\n")
 		for (p in proxies) sb.append("      - ${quote(p["name"]!!)}\n")
-		sb.append("rules:\n  - MATCH,Kaser\n")
+		sb.append("rules:\n")
+		if (ads.isNotEmpty()) sb.append("  - RULE-SET,kaser-ads,REJECT\n")
+		if (adult.isNotEmpty()) sb.append("  - RULE-SET,kaser-adult,REJECT\n")
+		sb.append("  - MATCH,Kaser\n")
 		return sb.toString() to proxies.size
 	}
 }
