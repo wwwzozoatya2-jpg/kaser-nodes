@@ -76,7 +76,7 @@ androidComponents.onVariants { variant ->
 			}
 			from(buildKernelSuWebUi) { into("kernelsu/webroot") }
 			for ((abi, launcher) in kernelSuLaunchers) {
-				if (!phoneArm64 || variant.buildType != "debug" || abi == "arm64-v8a") {
+				if (!phoneArm64 || abi == "arm64-v8a") {
 					from(launcher) { into("kernelsu/bin/$abi") }
 				}
 			}
@@ -182,7 +182,7 @@ android {
 			}
 	}
 	defaultConfig {
-		applicationId = "rs.clash.android"
+		applicationId = "com.kaser.vpn.lab"
 		minSdk = clashMinSdk
 		targetSdk = 37
 		versionCode = verCode
@@ -190,7 +190,7 @@ android {
 		buildConfigField("boolean", "TESTING_CHANNEL", isDevVersion.toString())
 		buildConfigField("String", "UPDATE_REPOSITORY", "\"${env("GITHUB_REPOSITORY") ?: "rust-proxy/clash-android"}\"")
 
-		resValue("string", "app_name", if (keystore == null) "clash android dev" else "clash android")
+		resValue("string", "app_name", "Kaser Lab")
 		resValue("string", "app_ver", verName)
 
 		testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -225,9 +225,9 @@ android {
 			}
 			isMinifyEnabled = true
 			isShrinkResources = true
-			if (keystore != null) {
-				signingConfig = signingConfigs.getByName("release")
-			}
+			// Kaser Lab: without a release keystore, sign with the debug key so the
+			// minified release APK installs (lab builds only, not for the family).
+			signingConfig = if (keystore != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
 		}
 		debug {
 			buildConfigField("boolean", "FIREBASE_ENABLED", firebaseDebug.toString())
