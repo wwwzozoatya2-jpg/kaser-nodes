@@ -120,7 +120,16 @@ async fn fetch(
         .get(url)
         .send()
         .await
-        .wrap_err("Failed to send download request")
+        .map_err(|e| {
+            let e = e.without_url();
+            let mut msg = format!("Failed to send download request: {e}");
+            let mut src = std::error::Error::source(&e);
+            while let Some(c) = src {
+                msg.push_str(&format!(" <- {c}"));
+                src = c.source();
+            }
+            eyre::eyre!(msg)
+        })
 }
 
 pub(crate) fn download_client(
