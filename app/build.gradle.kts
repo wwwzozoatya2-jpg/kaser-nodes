@@ -39,6 +39,7 @@ val kernelSuTargets =
 	mapOf("arm64-v8a" to "aarch64-linux-android", "armeabi-v7a" to "armv7-linux-androideabi", "x86_64" to "x86_64-linux-android")
 val kernelSuCargoDir = CargoWorkspace.targetDirectory(providers, kernelSuSource)
 val phoneArm64 = providers.gradleProperty("phoneArm64").map(String::toBoolean).getOrElse(false)
+val onlyAbi: String? = providers.gradleProperty("labAbi").orNull ?: if (phoneArm64) "arm64-v8a" else null
 val clashMinSdk = providers.gradleProperty("clashMinSdk").get().toInt()
 val kernelSuLaunchers =
 	kernelSuTargets.mapValues { (abi, triple) ->
@@ -76,7 +77,7 @@ androidComponents.onVariants { variant ->
 			}
 			from(buildKernelSuWebUi) { into("kernelsu/webroot") }
 			for ((abi, launcher) in kernelSuLaunchers) {
-				if (!phoneArm64 || abi == "arm64-v8a") {
+				if (onlyAbi == null || abi == onlyAbi) {
 					from(launcher) { into("kernelsu/bin/$abi") }
 				}
 			}
@@ -195,7 +196,7 @@ android {
 
 		testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 		ndk {
-			abiFilters.addAll(if (phoneArm64) setOf("arm64-v8a") else kernelSuTargets.keys)
+			abiFilters.addAll(if (onlyAbi != null) setOf(onlyAbi) else kernelSuTargets.keys)
 		}
 		proguardFiles(
 			getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -248,7 +249,7 @@ android {
 	}
 	splits {
 		abi {
-			isEnable = !phoneArm64 && env("ANDROID_SPLIT_ABI_ENABLE") == "true"
+			isEnable = onlyAbi == null && env("ANDROID_SPLIT_ABI_ENABLE") == "true"
 			reset()
 			include("arm64-v8a", "armeabi-v7a", "x86_64")
 			isUniversalApk = env("ANDROID_SPLIT_ABI_UNIVERSAL_APK") == "true"
