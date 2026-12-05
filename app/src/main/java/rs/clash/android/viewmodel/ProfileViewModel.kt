@@ -370,6 +370,14 @@ class ProfileViewModel(
 		private set
 	var panelBusy by mutableStateOf(false)
 		private set
+	var panelLevel by mutableStateOf(KaserPanel.level(prefs))
+		private set
+
+	fun setPanelLevel(level: KaserPanel.Level) {
+		KaserPanel.setLevel(prefs, level)
+		panelLevel = level
+		syncPanel()
+	}
 
 	fun syncPanel() {
 		if (panelBusy) return
@@ -396,7 +404,9 @@ class ProfileViewModel(
 	}
 
 	private suspend fun applyPanelLinks(lines: List<String>) {
-		val (yaml, count) = KaserPanel.toClashYaml(lines)
+		val dir0 = getApplication<Application>().filesDir
+		val (ads, adult) = withContext(Dispatchers.IO) { KaserPanel.blocklists(panelLevel, dir0) }
+		val (yaml, count) = KaserPanel.toClashYaml(lines, ads, adult)
 		if (count == 0) {
 			panelStatus = "Approved, but the panel has no supported configs yet."
 			return
