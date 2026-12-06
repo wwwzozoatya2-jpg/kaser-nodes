@@ -373,7 +373,7 @@ class ProfileViewModel(
 	var panelLevel by mutableStateOf(KaserPanel.level(prefs))
 		private set
 
-	fun setPanelLevel(level: KaserPanel.Level) {
+	fun chooseProtection(level: KaserPanel.Level) {
 		KaserPanel.setLevel(prefs, level)
 		panelLevel = level
 		syncPanel()
