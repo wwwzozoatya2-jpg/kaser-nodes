@@ -519,7 +519,7 @@ fun ProfileScreen(
 						KaserPanel.Level.entries.forEach { level ->
 							FilterChip(
 								selected = vm.panelLevel == level,
-								onClick = { vm.setPanelLevel(level) },
+								onClick = { vm.chooseProtection(level) },
 								enabled = !vm.panelBusy,
 								label = { Text(level.label) },
 							)
