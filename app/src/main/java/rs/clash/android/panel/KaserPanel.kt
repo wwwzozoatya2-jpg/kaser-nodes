@@ -11,7 +11,7 @@ import java.net.URLDecoder
 import java.security.SecureRandom
 
 /** Same panel flow as the stable Kaser VPN: device id + token, approval in /admin, /sub list. */
-internal object KaserPanel {
+object KaserPanel {
 	const val BASE = "https://kaser-vpn.www-zozoatya.workers.dev"
 	const val PROFILE_NAME = "Kaser"
 
