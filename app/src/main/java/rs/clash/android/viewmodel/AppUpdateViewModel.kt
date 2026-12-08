@@ -76,8 +76,25 @@ internal class AppUpdateViewModel(
 		private set
 	private var prompt by mutableStateOf(if (savedState.get<Boolean>("visible") == true) UpdatePrompt.Visible else UpdatePrompt.Hidden)
 	val visible get() = prompt == UpdatePrompt.Visible
+	var deleteAfterInstall by mutableStateOf(prefs.getBoolean("delete-after-install", false))
+		private set
+
+	fun setDeleteAfterInstall(value: Boolean) {
+		deleteAfterInstall = value
+		prefs.edit().putBoolean("delete-after-install", value).apply()
+	}
+
+	/** Remember to drop the downloaded APK once the app runs at (or above) the version being installed. */
+	fun markInstall(versionCode: Long) {
+		if (deleteAfterInstall) prefs.edit().putLong("delete-at-code", versionCode).apply()
+	}
 
 	init {
+		val deleteAt = prefs.getLong("delete-at-code", 0L)
+		if (deleteAt > 0L && BuildConfig.VERSION_CODE.toLong() >= deleteAt) {
+			java.io.File(application.cacheDir, "app-updates").deleteRecursively()
+			prefs.edit().remove("delete-at-code").apply()
+		}
 		// Android may recreate the activity/process while the user grants installation access.
 		val saved = savedState.get<String>("verified")
 		if (saved != null) {
