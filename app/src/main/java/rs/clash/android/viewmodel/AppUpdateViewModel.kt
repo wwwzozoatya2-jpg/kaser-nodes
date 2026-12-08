@@ -79,7 +79,7 @@ internal class AppUpdateViewModel(
 	var deleteAfterInstall by mutableStateOf(prefs.getBoolean("delete-after-install", false))
 		private set
 
-	fun setDeleteAfterInstall(value: Boolean) {
+	fun chooseDeleteAfterInstall(value: Boolean) {
 		deleteAfterInstall = value
 		prefs.edit().putBoolean("delete-after-install", value).apply()
 	}
