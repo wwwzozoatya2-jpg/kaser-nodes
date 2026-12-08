@@ -216,6 +216,7 @@
     <string name="lan_pin_required">Check the receiver PIN and select the device again.</string>
     <string name="lan_declined">The receiver declined the transfer.</string>
     <string name="update_title">Check for app updates</string>
+    <string name="update_delete_after">Delete the file after installing</string>
     <string name="update_channel">Update channel</string>
     <string name="update_stable">Stable</string>
     <string name="update_testing">Testing</string>
