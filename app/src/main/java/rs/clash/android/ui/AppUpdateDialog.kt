@@ -86,7 +86,7 @@ internal fun AppUpdateDialog(viewModel: AppUpdateViewModel) {
 				Row(verticalAlignment = Alignment.CenterVertically) {
 					Checkbox(
 						checked = viewModel.deleteAfterInstall,
-						onCheckedChange = viewModel::setDeleteAfterInstall,
+						onCheckedChange = viewModel::chooseDeleteAfterInstall,
 					)
 					Text(stringResource(R.string.update_delete_after))
 				}
