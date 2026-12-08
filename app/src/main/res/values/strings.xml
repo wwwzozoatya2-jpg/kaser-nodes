@@ -215,6 +215,7 @@
     <string name="lan_pin_required">请检查对方的 PIN，再点选设备重试。</string>
     <string name="lan_declined">对方已拒绝接收。</string>
     <string name="update_title">检查应用更新</string>
+    <string name="update_delete_after">安装后删除安装包</string>
     <string name="update_channel">更新渠道</string>
     <string name="update_stable">稳定版</string>
     <string name="update_testing">测试版</string>
