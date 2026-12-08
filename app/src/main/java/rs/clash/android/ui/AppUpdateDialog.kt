@@ -9,6 +9,11 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
@@ -61,7 +66,13 @@ internal fun AppUpdateDialog(viewModel: AppUpdateViewModel) {
 				when (status) {
 					UpdateStatus.Idle, UpdateStatus.Restoring, UpdateStatus.Checking -> Text(stringResource(R.string.update_checking))
 					UpdateStatus.Current -> Text(stringResource(R.string.update_current))
-					is UpdateStatus.Downloading -> Text(stringResource(R.string.update_downloading, status.percent))
+					is UpdateStatus.Downloading -> {
+						Text(stringResource(R.string.update_downloading, status.percent))
+						LinearProgressIndicator(
+							progress = { status.percent / 100f },
+							modifier = Modifier.fillMaxWidth(),
+						)
+					}
 					is UpdateStatus.Failed -> Text(stringResource(status.message))
 					is UpdateStatus.Available -> {
 						val update = status.update
@@ -72,6 +83,13 @@ internal fun AppUpdateDialog(viewModel: AppUpdateViewModel) {
 						Text(stringResource(R.string.update_verified, status.update.manifest.versionName))
 					}
 				}
+				Row(verticalAlignment = Alignment.CenterVertically) {
+					Checkbox(
+						checked = viewModel.deleteAfterInstall,
+						onCheckedChange = viewModel::setDeleteAfterInstall,
+					)
+					Text(stringResource(R.string.update_delete_after))
+				}
 			}
 		},
 		confirmButton = {
@@ -80,7 +98,12 @@ internal fun AppUpdateDialog(viewModel: AppUpdateViewModel) {
 					TextButton(onClick = viewModel::download) { Text(stringResource(R.string.update_download)) }
 				}
 				is UpdateStatus.Ready -> {
-					TextButton(onClick = { requestInstall(context, status, viewModel::check) }) {
+					TextButton(
+						onClick = {
+							viewModel.markInstall(status.update.manifest.versionCode)
+							requestInstall(context, status, viewModel::check)
+						},
+					) {
 						Text(stringResource(R.string.update_install))
 					}
 				}
