@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -91,22 +92,45 @@ internal fun VpnStatusCard(
 					style = MaterialTheme.typography.bodySmall,
 				)
 			}
-			Box(
-				modifier =
-					Modifier
-						.size(60.dp)
-						.drawBehind {
-							for (radius in listOf(39.dp, 52.dp, 69.dp)) {
-								drawCircle(ink.copy(alpha = 0.15f), radius.toPx(), style = Stroke(1.dp.toPx()))
-							}
-						}.background(ink, CircleShape),
-				contentAlignment = Alignment.Center,
-			) {
+		}
+	}
+}
+
+/** The Run / Stop control, sized and placed to sit under the thumb at the bottom of the screen. */
+@Composable
+internal fun VpnPowerButton(
+	session: VpnSessionState,
+	onClick: () -> Unit,
+	modifier: Modifier = Modifier,
+) {
+	val scheme = MaterialTheme.colorScheme
+	val container = if (session.running) scheme.primary else scheme.surfaceContainerHigh
+	val ink = contentColorFor(container)
+	Box(
+		modifier =
+			modifier
+				.size(96.dp)
+				.drawBehind {
+					for (radius in listOf(34.dp, 40.dp, 46.dp)) {
+						drawCircle(ink.copy(alpha = 0.15f), radius.toPx(), style = Stroke(1.dp.toPx()))
+					}
+				},
+		contentAlignment = Alignment.Center,
+	) {
+		Surface(
+			onClick = onClick,
+			modifier = Modifier.size(64.dp),
+			shape = CircleShape,
+			color = container,
+			contentColor = ink,
+			shadowElevation = 4.dp,
+		) {
+			Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
 				Icon(
 					imageVector = Icons.Outlined.PowerSettingsNew,
-					contentDescription = null,
+					contentDescription =
+						stringResource(if (session.running) R.string.stat_vpn_hint_stop else R.string.stat_vpn_hint_start),
 					modifier = Modifier.size(30.dp),
-					tint = container,
 				)
 			}
 		}
