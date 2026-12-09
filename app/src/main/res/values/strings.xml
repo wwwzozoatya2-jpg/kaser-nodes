@@ -49,6 +49,7 @@
     <string name="tproxy_failed">TPROXY 操作失败。请在 KernelSU 中安装并启用 Clash Android TPROXY 模块，授权 Clash Android，并确认内核支持 TPROXY。</string>
     <string name="stat_vpn">VPN</string>
     <string name="stat_vpn_running">运行中</string>
+    <string name="stat_vpn_running_traffic">运行中 · ↓ %1$s · ↑ %2$s</string>
     <string name="stat_vpn_stopped">已停止</string>
     <string name="stat_vpn_hint_stop">点击停止</string>
     <string name="stat_vpn_hint_start">点击启动</string>
