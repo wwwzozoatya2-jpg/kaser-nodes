@@ -7,8 +7,6 @@ import android.os.Build
 import android.os.Process
 import android.util.Log
 import androidx.annotation.RequiresApi
-import com.google.firebase.crashlytics.CustomKeysAndValues
-import com.google.firebase.crashlytics.FirebaseCrashlytics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -147,33 +145,7 @@ internal object ProxyDiagnostics {
 			}
 			if (remainingReports == 0) continue
 			val report = pendingReport(dir, panic, exit, now) ?: continue
-			val nativeExit = exit.takeIf { report == Report.Native }
-			val version = File(dir, "version").takeIf { it.isFile }?.readLines().orEmpty()
-			val location = panic.takeIf { it.isFile }?.readText()?.takeIf { it.matches(Regex("[a-zA-Z0-9_.-]{1,128}:[0-9]{1,10}")) }
-			val trace = nativeExit?.readTrace?.invoke(dir)
-			val keys =
-				CustomKeysAndValues
-					.Builder()
-					.putString("origin_process", "proxy")
-					.putString("kind", report.kind)
-					.putString("report_id", dir.name)
-					.putString("original_version", version.firstOrNull() ?: "unknown")
-					.putString("abi", version.getOrNull(1) ?: "unknown")
-					.putLong("occurred_at_ms", nativeExit?.time ?: panic.lastModified())
-					.putBoolean("shutdown_completed", File(dir, "stopped").exists())
-			location?.let { keys.putString("panic_location", it) }
-			nativeExit?.let { keys.putInt("exit_status", it.status) }
-			trace?.let {
-				keys.putInt("signal", it.signal)
-				keys.putInt("crashing_tid", it.threadId)
-				it.frames.forEachIndexed { n, frame -> keys.putString("native_frame_$n", frame) }
-			}
-			val error =
-				when (report) {
-					Report.Native -> ProxyNativeCrashException()
-					Report.Panic -> ProxyRustPanicException()
-				}
-			FirebaseCrashlytics.getInstance().recordException(error, keys.build())
+			// Kaser Lab ships without a crash reporting backend; the marker below stops repeat handling.
 			remainingReports--
 			File(dir, report.marker).createNewFile()
 		}
