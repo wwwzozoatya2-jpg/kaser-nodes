@@ -1,5 +1,3 @@
-import com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsExtension
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ValueSource
 import org.gradle.api.provider.ValueSourceParameters
@@ -7,16 +5,10 @@ import rs.clash.build.CargoWorkspace
 
 plugins {
 	alias(libs.plugins.android.application)
-	alias(libs.plugins.google.services)
-	alias(libs.plugins.firebase.crashlytics)
 	alias(libs.plugins.kotlin.compose)
 	alias(libs.plugins.kotlin.serialization)
 	alias(libs.plugins.ksp)
 	alias(libs.plugins.ktlint)
-}
-
-googleServices {
-	missingGoogleServicesStrategy = MissingGoogleServicesStrategy.IGNORE
 }
 
 val kernelSuSource = rootProject.layout.projectDirectory.dir("kernelsu")
@@ -92,10 +84,6 @@ androidComponents.onVariants { variant ->
 		}
 	}
 }
-
-// Keep unconfigured checkouts buildable and test data separate from production.
-val firebaseRelease = file("src/release/google-services.json").isFile
-val firebaseDebug = file("src/debug/google-services.json").isFile
 
 val baseVersionName = "0.6.2"
 val Project.verName: String get() = "${baseVersionName}$versionNameSuffix.${exec("git rev-parse --short HEAD")}"
@@ -218,12 +206,8 @@ android {
 
 	buildTypes {
 		release {
-			buildConfigField("boolean", "FIREBASE_ENABLED", firebaseRelease.toString())
-			configure<CrashlyticsExtension> {
-				mappingFileUploadEnabled = firebaseRelease && providers.gradleProperty("uploadFirebaseMapping").orNull == "true"
-				nativeSymbolUploadEnabled = firebaseRelease
-				unstrippedNativeLibsDir = files(project(":core").layout.buildDirectory.dir("rustJniLibs/android"))
-			}
+			// Kaser Lab has no crash reporting backend.
+			buildConfigField("boolean", "FIREBASE_ENABLED", "false")
 			isMinifyEnabled = true
 			isShrinkResources = true
 			// Kaser Lab: without a release keystore, sign with the debug key so the
@@ -231,7 +215,7 @@ android {
 			signingConfig = if (keystore != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
 		}
 		debug {
-			buildConfigField("boolean", "FIREBASE_ENABLED", firebaseDebug.toString())
+			buildConfigField("boolean", "FIREBASE_ENABLED", "false")
 			isMinifyEnabled = false
 			if (keystore == null) {
 				applicationIdSuffix = ".dev"
@@ -260,14 +244,7 @@ kotlin {
 	jvmToolchain(25)
 }
 
-tasks.matching { it.name == "generateCrashlyticsSymbolFileRelease" }.configureEach {
-	dependsOn(":core:cargoBuild")
-}
-
 dependencies {
-	implementation(platform(libs.firebase.bom))
-	implementation(libs.firebase.analytics)
-	implementation(libs.firebase.crashlytics.ndk)
 	implementation(libs.protobuf.lite)
 	implementation(libs.kotlinx.serialization.json)
 	implementation(project(":core"))
