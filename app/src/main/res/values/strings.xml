@@ -236,4 +236,6 @@
     <string name="update_tls_unavailable">无法初始化 Android 证书校验，无法安全连接更新服务器。</string>
     <string name="update_invalid">更新校验失败。请重新检查更新。</string>
     <string name="update_no_abi">此版本没有适配当前设备的 APK。</string>
+    <string name="tile_label">Kaser Lab</string>
+    <string name="panel_offline_hint">VPN 未连接。连接后可切换节点或测试延迟。</string>
 </resources>
