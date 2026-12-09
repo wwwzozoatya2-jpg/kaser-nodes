@@ -17,9 +17,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import rs.clash.android.data.AppData
 import rs.clash.android.diagnostics.ProxyDiagnostics
 import rs.clash.android.util.NotificationHelper
 import java.io.File
@@ -34,6 +37,7 @@ internal class ProxyServiceSession(
 	}
 
 	private var job: Job? = null
+	private var trafficJob: Job? = null
 	private var status: VpnSessionState = VpnSessionState.Stopped
 	private var observer: Messenger? = null
 
@@ -88,6 +92,17 @@ internal class ProxyServiceSession(
 		}
 		status = VpnSessionState.Starting()
 		sendState()
+		trafficJob?.cancel()
+		trafficJob =
+			CoroutineScope(Dispatchers.IO).launch {
+				while (isActive) {
+					delay(10_000)
+					val overview = runCatching { AppData.core.getOverview() }.getOrNull() ?: continue
+					if (overview.downloadTotal > 0 || overview.uploadTotal > 0) {
+						runCatching { NotificationHelper.updateTraffic(service, overview.downloadTotal, overview.uploadTotal) }
+					}
+				}
+			}
 		job =
 			CoroutineScope(Dispatchers.Main).launch(start = CoroutineStart.UNDISPATCHED) {
 				try {
@@ -116,6 +131,8 @@ internal class ProxyServiceSession(
 				} catch (e: Exception) {
 					Log.e("clash", "Proxy startup or session failed", e)
 				} finally {
+					trafficJob?.cancel()
+					trafficJob = null
 					status = VpnSessionState.Stopped
 					sendState()
 					service.stopSelf()
