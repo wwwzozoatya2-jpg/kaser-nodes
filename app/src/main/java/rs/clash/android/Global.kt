@@ -30,8 +30,8 @@ class Application : AndroidApplication() {
 			} else {
 				getSystemService(ActivityManager::class.java).runningAppProcesses?.find { it.pid == Process.myPid() }?.processName
 			}
-		val panicFile =
-			if (BuildConfig.FIREBASE_ENABLED && process == "$packageName:proxy") ProxyDiagnostics.begin(this) else null
+		// Kaser Lab ships without a crash reporting backend, so the proxy process writes no panic record.
+		val panicFile: String? = null
 		if (process == packageName) ProxyDiagnostics.recover(this)
 		System.loadLibrary("clash_android_ffi")
 		nativeTlsReady = javaInit(this, panicFile)
