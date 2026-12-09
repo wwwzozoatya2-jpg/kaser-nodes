@@ -50,6 +50,7 @@
     <string name="tproxy_failed">TPROXY failed. Enable the Clash Android TPROXY module in KernelSU, grant Clash Android superuser access, and check kernel TPROXY support.</string>
     <string name="stat_vpn">VPN</string>
     <string name="stat_vpn_running">Running</string>
+    <string name="stat_vpn_running_traffic">Running · ↓ %1$s · ↑ %2$s</string>
     <string name="stat_vpn_stopped">Stopped</string>
     <string name="stat_vpn_hint_stop">Tap to stop</string>
     <string name="stat_vpn_hint_start">Tap to start</string>
