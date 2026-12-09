@@ -127,8 +127,12 @@ fun PanelScreen(
 					windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND) -> 2
 					else -> 1
 				},
-			onSelectProxy = { groupName, proxyName -> viewModel.onAction(PanelAction.SelectProxy(groupName, proxyName)) },
-			onTestGroupDelay = { group -> viewModel.onAction(PanelAction.TestGroupDelay(group)) },
+			onSelectProxy = { groupName, proxyName ->
+				if (uiState.isVpnRunning) viewModel.onAction(PanelAction.SelectProxy(groupName, proxyName))
+			},
+			onTestGroupDelay = { group ->
+				if (uiState.isVpnRunning) viewModel.onAction(PanelAction.TestGroupDelay(group))
+			},
 			modifier = Modifier.padding(padding).fillMaxSize(),
 		)
 	}
@@ -160,7 +164,7 @@ private fun ProxyTab(
 							Icon(Icons.Outlined.Hub, contentDescription = null, modifier = Modifier.padding(18.dp).size(32.dp))
 						}
 						Text(
-							text = stringResource(R.string.no_proxy_groups),
+							text = stringResource(if (state.isVpnRunning) R.string.no_proxy_groups else R.string.panel_offline_hint),
 							modifier = Modifier.padding(horizontal = 24.dp),
 							textAlign = TextAlign.Center,
 							style = MaterialTheme.typography.titleMedium,
@@ -172,9 +176,19 @@ private fun ProxyTab(
 			else -> {
 				val proxyTypesMap = remember(state.proxies) { state.proxyTypes }
 
-				if (groups.isNotEmpty()) {
-					LazyColumn(
-						modifier = Modifier.fillMaxSize(),
+				Column(modifier = Modifier.fillMaxSize()) {
+					if (!state.isVpnRunning) {
+						Text(
+							text = stringResource(R.string.panel_offline_hint),
+							modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp),
+							style = MaterialTheme.typography.bodySmall,
+							color = MaterialTheme.colorScheme.onSurfaceVariant,
+						)
+					}
+
+					if (groups.isNotEmpty()) {
+						LazyColumn(
+							modifier = Modifier.weight(1f),
 						contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 24.dp),
 						verticalArrangement = Arrangement.spacedBy(12.dp),
 					) {
@@ -197,6 +211,7 @@ private fun ProxyTab(
 							)
 						}
 					}
+				}
 				}
 			}
 		}
