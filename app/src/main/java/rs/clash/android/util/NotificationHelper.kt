@@ -10,6 +10,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import rs.clash.android.MainActivity
 import rs.clash.android.R
+import rs.clash.android.formatSize
 
 object NotificationHelper {
 	private const val CHANNEL_ID = "clash_vpn_service"
@@ -31,7 +32,11 @@ object NotificationHelper {
 		}
 	}
 
-	fun createNotification(context: Context): Notification {
+	fun createNotification(
+		context: Context,
+		download: Long = 0,
+		upload: Long = 0,
+	): Notification {
 		createNotificationChannel(context)
 
 		val intent =
@@ -50,12 +55,28 @@ object NotificationHelper {
 		return NotificationCompat
 			.Builder(context, CHANNEL_ID)
 			.setContentTitle(context.getString(R.string.stat_vpn))
-			.setContentText(context.getString(R.string.stat_vpn_running))
+			.setContentText(
+				if (download + upload > 0) {
+					context.getString(R.string.stat_vpn_running_traffic, formatSize(download), formatSize(upload))
+				} else {
+					context.getString(R.string.stat_vpn_running)
+				},
+			)
 			.setSmallIcon(R.drawable.ic_launcher_foreground)
 			.setContentIntent(pendingIntent)
 			.setOngoing(true)
 			.setPriority(NotificationCompat.PRIORITY_LOW)
 			.setCategory(NotificationCompat.CATEGORY_SERVICE)
 			.build()
+	}
+
+	/** Refreshes the ongoing notification with the session's running traffic totals. */
+	fun updateTraffic(
+		context: Context,
+		download: Long,
+		upload: Long,
+	) {
+		val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+		manager.notify(NOTIFICATION_ID, createNotification(context, download, upload))
 	}
 }
