@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
@@ -20,8 +21,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import rs.clash.android.Global
 import rs.clash.android.R
 import rs.clash.android.data.AppData
+import rs.clash.android.data.OfflineProxies
 import rs.clash.android.data.ProxyInfo
 import rs.clash.android.data.ProxyRepository
 import rs.clash.android.service.VpnController
@@ -106,11 +110,21 @@ class PanelViewModel(
 				updateRunningState(enabled)
 			}
 		}
+		if (!vpn.session.value.coreReady) loadOfflineGroups()
 	}
 
 	private fun updateRunningState(enabled: Boolean) {
 		state.update { current ->
 			if (current.isVpnRunning == enabled) current else PanelUiState(load = if (enabled) PanelLoad.AwaitingFirstLoad else PanelLoad.Stopped)
+		}
+		if (!enabled) loadOfflineGroups()
+	}
+
+	/** Keep the panel's servers listed while the VPN is off, so the tab is never blank. */
+	private fun loadOfflineGroups() {
+		viewModelScope.launch {
+			val proxies = withContext(Dispatchers.IO) { OfflineProxies.load(Global.application) }
+			state.update { current -> if (current.isVpnRunning || proxies.isEmpty()) current else current.copy(proxies = proxies) }
 		}
 	}
 
