@@ -130,6 +130,7 @@ fun NodesApp() {
 							onCloseGroup = vm::closeGroup,
 							onLoadMore = vm::loadMore,
 							onTest = vm::testLoaded,
+							onTestWhole = vm::testWholeGroup,
 							onTestProtocol = vm::testProtocol,
 							onTestAll = vm::testAll,
 							onToggleSort = vm::toggleSort,

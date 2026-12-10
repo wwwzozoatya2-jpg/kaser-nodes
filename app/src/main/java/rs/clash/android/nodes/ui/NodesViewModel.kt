@@ -20,6 +20,7 @@ import rs.clash.android.data.AppData
 import rs.clash.android.nodes.data.FeedFetcher
 import rs.clash.android.nodes.data.NodeRepository
 import rs.clash.android.nodes.data.NodeSource
+import rs.clash.android.nodes.data.ResultStore
 import rs.clash.android.nodes.data.SourceStore
 import rs.clash.android.nodes.net.NodeTester
 import rs.clash.android.nodes.service.NodeConnection
@@ -41,6 +42,8 @@ data class NodeRow(
 	val testedAt: Long = 0L,
 	val favourite: Boolean = false,
 	val connected: Boolean = false,
+	/** True while this config is being probed right now. */
+	val testing: Boolean = false,
 )
 
 data class GroupState(
@@ -58,6 +61,8 @@ data class GroupState(
 	val done: Int = 0,
 	val target: Int = 0,
 	val sortedFastestFirst: Boolean = false,
+	/** One line under the progress bar explaining what the run does. */
+	val hint: String = "",
 )
 
 data class NodesUiState(
@@ -86,6 +91,7 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 	private val repository = NodeRepository(application, store)
 	private val connection = NodeConnection(application)
 	private val tester = NodeTester(AppData.core)
+	private val results = ResultStore(application)
 
 	private val _state = MutableStateFlow(NodesUiState())
 	val state: StateFlow<NodesUiState> = _state.asStateFlow()
@@ -380,6 +386,7 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 		val engineNames = ClashConfigBuilder.uniqueNames(loadedRows.map { it.toProxy() } + nodes)
 		val newRows = ArrayList<NodeRow>(nodes.size)
 		nodes.forEachIndexed { index, node ->
+			val cached = results.get(node.uri)
 			newRows.add(
 				NodeRow(
 					uri = node.uri,
@@ -390,6 +397,10 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 					engineName = engineNames.getOrNull(offset + index),
 					transport = transportOf(node),
 					security = securityOf(node),
+					pingMs = cached?.pingMs,
+					speedMbps = cached?.speedMbps,
+					tested = cached != null,
+					testedAt = cached?.at ?: 0L,
 					favourite = favourites.contains(node.uri),
 				),
 			)
@@ -516,24 +527,60 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 		connect(row)
 	}
 
-	/** Delay-tests what is loaded, then measures speed for the quickest few. */
+	/**
+	 * Tests what is on screen in the open group and country filter: every loaded config is pinged in
+	 * parallel waves, then only the quickest handful gets a speed measurement, because a speed test
+	 * has to select each config in the engine one after another.
+	 */
 	fun testLoaded() {
+		testCurrent(whole = false)
+	}
+
+	/** The bigger, explicit run: pulls the rest of the filtered list in first, up to [WHOLE_CAP]. */
+	fun testWholeGroup() {
+		testCurrent(whole = true)
+	}
+
+	private fun testCurrent(whole: Boolean) {
 		if (testJob?.isActive == true) {
 			testJob?.cancel()
-			_group.update { it.copy(testing = false, phase = "") }
+			loadedRows = loadedRows.map { it.copy(testing = false) }.toMutableList()
+			_group.update {
+				it.copy(testing = false, phase = "", hint = "", done = 0, target = 0, rows = loadedRows.toList())
+			}
 			return
 		}
 		val current = _group.value
 		val protocol = current.protocol ?: return
 		testJob =
 			viewModelScope.launch {
-				_group.update { it.copy(testing = true, phase = "Preparing engine", done = 0, target = 0) }
-				val nodes = withContext(Dispatchers.Default) {
-					loadedRows.mapNotNull { com.kaser.nodes.config.ProxyUriParser.parseLine(it.uri) }
+				if (whole && loadedRows.size < minOf(groupLines.size, WHOLE_CAP)) {
+					_group.update { it.copy(testing = true, phase = "Loading configs", hint = "", done = 0, target = 0) }
+					var guard = 0
+					while (loadedRows.size < minOf(groupLines.size, WHOLE_CAP) && guard < 12) {
+						val before = loadedRows.size
+						loadPage(protocol)
+						guard++
+						if (loadedRows.size == before) break
+					}
 				}
+				_group.update {
+					it.copy(
+						testing = true,
+						phase = "Preparing engine",
+						hint = "Ping runs in parallel \u00b7 speed is measured on the $SPEED_SAMPLE fastest only",
+						done = 0,
+						target = 0,
+					)
+				}
+				val nodes =
+					withContext(Dispatchers.Default) {
+						loadedRows.mapNotNull { com.kaser.nodes.config.ProxyUriParser.parseLine(it.uri) }
+					}
 				val prepared = connection.prepareEngine(nodes)
 				if (!prepared.started) {
-					_group.update { it.copy(testing = false, phase = "") }
+					loadedRows = loadedRows.map { it.copy(testing = false) }.toMutableList()
+					_group.update { it.copy(testing = false, phase = "", hint = "", rows = loadedRows.toList()) }
 					if (prepared.needsPermission != null) {
 						_permissionIntent.value = prepared.needsPermission
 						_state.update { it.copy(error = null) }
@@ -545,16 +592,20 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 				val names = ClashConfigBuilder.uniqueNames(nodes)
 				val byName = HashMap<String, ProxyNode>(names.size)
 				nodes.forEachIndexed { index, node -> names.getOrNull(index)?.let { byName[it] = node } }
-				_group.update { it.copy(phase = "Measuring ping", target = names.size, done = 0) }
+				loadedRows = loadedRows.map { it.copy(testing = true) }.toMutableList()
+				_group.update { it.copy(rows = loadedRows.toList(), phase = "Measuring ping", target = names.size, done = 0) }
 				var done = 0
 				tester.pingAll(names) { name, measurement ->
 					done++
 					val uri = byName[name]?.uri
 					if (uri != null) {
+						val at = System.currentTimeMillis()
+						// A dead node must not keep an old good ping in the cache.
+						if (measurement.pingMs != null) results.put(uri, pingMs = measurement.pingMs, at = at)
 						loadedRows =
 							loadedRows.map {
 								if (it.uri == uri) {
-									it.copy(pingMs = measurement.pingMs, tested = true, testedAt = System.currentTimeMillis())
+									it.copy(pingMs = measurement.pingMs, tested = true, testedAt = at, testing = false)
 								} else {
 									it
 								}
@@ -562,6 +613,7 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 					}
 					_group.update { it.copy(rows = sortedRows(), done = done) }
 				}
+				loadedRows = loadedRows.map { it.copy(testing = false) }.toMutableList()
 				val quickest =
 					loadedRows
 						.filter { it.pingMs != null }
@@ -569,10 +621,18 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 						.take(SPEED_SAMPLE)
 				val port = connection.mixedPort()
 				if (port != null && quickest.isNotEmpty()) {
-					_group.update { it.copy(phase = "Measuring speed", done = 0, target = quickest.size) }
+					_group.update {
+						it.copy(
+							phase = "Measuring speed on the ${quickest.size} fastest",
+							hint = "Everything else is ranked by ping",
+							done = 0,
+							target = quickest.size,
+							rows = sortedRows(),
+						)
+					}
 					var speedDone = 0
 					val quickestNames = quickest.mapNotNull { row -> row.engineName?.let { row.uri to it } }
-					val nameToUri = quickestNames.toMap().entries.associate { (uri, engine) -> engine to uri }
+					val nameToUri = quickestNames.associate { (uri, engine) -> engine to uri }
 					tester.speedTest(
 						ClashConfigBuilder.DEFAULT_GROUP,
 						quickestNames.map { it.second },
@@ -581,6 +641,7 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 						speedDone++
 						val uri = nameToUri[engineName]
 						if (uri != null && measurement.speedMbps != null) {
+							results.put(uri, speedMbps = measurement.speedMbps)
 							loadedRows =
 								loadedRows.map {
 									if (it.uri == uri) it.copy(speedMbps = measurement.speedMbps) else it
@@ -595,7 +656,10 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 						}
 					}
 				}
-				_group.update { it.copy(testing = false, phase = "", sortedFastestFirst = true, rows = sortedRows()) }
+				results.prune()
+				_group.update {
+					it.copy(testing = false, phase = "", hint = "", done = 0, target = 0, sortedFastestFirst = true, rows = sortedRows())
+				}
 			}
 	}
 
@@ -661,7 +725,9 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 
 	companion object {
 		const val PAGE_SIZE = 200
-		const val SPEED_SAMPLE = 8
+		const val SPEED_SAMPLE = 10
+		/** Upper bound for testing a whole group, so a tap cannot start an hour of work. */
+		const val WHOLE_CAP = 600
 	}
 
 	internal fun feedProgressNote(progress: FeedFetcher.Progress): String =

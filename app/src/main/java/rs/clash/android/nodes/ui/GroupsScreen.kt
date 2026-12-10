@@ -51,6 +51,7 @@ fun GroupsScreen(
 	onCloseGroup: () -> Unit,
 	onLoadMore: () -> Unit,
 	onTest: () -> Unit,
+	onTestWhole: () -> Unit,
 	onTestProtocol: (NodeRepository.GroupSummary) -> Unit,
 	onTestAll: () -> Unit,
 	onToggleSort: () -> Unit,
@@ -83,6 +84,7 @@ fun GroupsScreen(
 			onCloseGroup = onCloseGroup,
 			onLoadMore = onLoadMore,
 			onTest = onTest,
+			onTestWhole = onTestWhole,
 			onToggleSort = onToggleSort,
 			onConnect = onConnect,
 			onDisconnect = onDisconnect,
@@ -352,6 +354,7 @@ private fun GroupDetail(
 	onCloseGroup: () -> Unit,
 	onLoadMore: () -> Unit,
 	onTest: () -> Unit,
+	onTestWhole: () -> Unit,
 	onToggleSort: () -> Unit,
 	onConnect: (NodeRow) -> Unit,
 	onDisconnect: () -> Unit,
@@ -395,11 +398,14 @@ private fun GroupDetail(
 			Spacer(Modifier.height(8.dp))
 			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 				PillButton(
-					text = if (group.testing) "Stop test" else "Test",
+					text = if (group.testing) "Stop test" else "Test ${group.rows.size}",
 					filled = true,
 					enabled = group.rows.isNotEmpty(),
 					onClick = onTest,
 				)
+				if (!group.testing && group.totalLines > group.rows.size) {
+					PillButton(text = "Test all ${minOf(group.totalLines, 600)}", onClick = onTestWhole)
+				}
 				PillButton(
 					text = if (group.sortedFastestFirst) "Fastest first" else "Original order",
 					onClick = onToggleSort,
@@ -431,6 +437,14 @@ private fun GroupDetail(
 					color = KaserPalette.Green,
 					trackColor = KaserPalette.SurfaceHigh,
 				)
+				if (group.hint.isNotEmpty()) {
+					Spacer(Modifier.height(6.dp))
+					Text(
+						text = group.hint,
+						style = MaterialTheme.typography.labelSmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant,
+					)
+				}
 			}
 		}
 		LazyColumn(
@@ -532,17 +546,27 @@ private fun NodeCard(
 				Text(
 					text =
 						when {
+							row.testing -> "testing\u2026"
 							ping != null && speed != null -> "$ping ms \u00b7 ${speed.toString().take(4)} Mbps"
 							ping != null -> "$ping ms"
+							row.tested -> "no reply"
 							else -> "not tested"
 						},
 					style = MaterialTheme.typography.labelSmall,
-					color = if (ping != null) KaserPalette.Green else MaterialTheme.colorScheme.onSurfaceVariant,
+					color =
+						when {
+							row.testing || ping != null -> KaserPalette.Green
+							else -> MaterialTheme.colorScheme.onSurfaceVariant
+						},
 				)
-				Text(
-					text = ageLabel(row.testedAt),
-					style = MaterialTheme.typography.labelSmall,
-				)
+				val age = if (row.testedAt > 0L && !row.testing) ageLabel(row.testedAt) else ""
+				if (age.isNotEmpty()) {
+					Text(
+						text = age,
+						style = MaterialTheme.typography.labelSmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant,
+					)
+				}
 				if (row.connected) {
 					Text("connected", color = KaserPalette.Green, fontSize = 11.sp)
 				}
