@@ -41,6 +41,8 @@ fun GroupsScreen(
 	onCloseGroup: () -> Unit,
 	onLoadMore: () -> Unit,
 	onTest: () -> Unit,
+	onTestProtocol: (Protocol) -> Unit,
+	onTestAll: () -> Unit,
 	onToggleSort: () -> Unit,
 	onConnect: (NodeRow) -> Unit,
 	onDisconnect: () -> Unit,
@@ -50,8 +52,15 @@ fun GroupsScreen(
 	onShareAll: () -> Unit,
 ) {
 	val protocol = group.protocol
+	val testing = state.busy?.startsWith("Testing") == true || group.testing
 	if (protocol == null) {
-		GroupsList(state = state, onOpenGroup = onOpenGroup)
+		GroupsList(
+			state = state,
+			testing = testing,
+			onOpenGroup = onOpenGroup,
+			onTestProtocol = onTestProtocol,
+			onTestAll = onTestAll,
+		)
 	} else {
 		GroupDetail(
 			group = group,
@@ -72,7 +81,10 @@ fun GroupsScreen(
 @Composable
 private fun GroupsList(
 	state: NodesUiState,
+	testing: Boolean,
 	onOpenGroup: (Protocol) -> Unit,
+	onTestProtocol: (Protocol) -> Unit,
+	onTestAll: () -> Unit,
 ) {
 	if (state.groups.isEmpty()) {
 		Column(
@@ -101,14 +113,63 @@ private fun GroupsList(
 		verticalArrangement = Arrangement.spacedBy(10.dp),
 	) {
 		item {
+			Column(
+				modifier =
+					Modifier
+						.fillMaxWidth()
+						.clip(RoundedCornerShape(16.dp))
+						.background(KaserPalette.Surface)
+						.padding(16.dp),
+			) {
+				Row(verticalAlignment = Alignment.CenterVertically) {
+					Column(modifier = Modifier.weight(1f)) {
+						Text(
+							text = "Test the configs",
+							style = MaterialTheme.typography.bodyMedium,
+							fontWeight = FontWeight.SemiBold,
+						)
+						Text(
+							text = "Ping, then speed. The result is sorted fastest first.",
+							style = MaterialTheme.typography.bodySmall,
+						)
+					}
+					Spacer(Modifier.width(10.dp))
+					PillButton(
+						text = if (testing) "Stop" else "Test all",
+						filled = true,
+						enabled = state.groups.isNotEmpty(),
+						onClick = onTestAll,
+					)
+				}
+				if (testing) {
+					Spacer(Modifier.height(10.dp))
+					Text(
+						text = state.busy ?: "Testing",
+						style = MaterialTheme.typography.bodySmall,
+						color = KaserPalette.Green,
+					)
+					Spacer(Modifier.height(6.dp))
+					LinearProgressIndicator(
+						modifier =
+							Modifier
+								.fillMaxWidth()
+								.height(4.dp)
+								.clip(RoundedCornerShape(50)),
+						color = KaserPalette.Green,
+						trackColor = KaserPalette.SurfaceHigh,
+					)
+				}
+			}
+		}
+		item {
 			Text(
-				"Grouped by protocol. Tap a group to see every config.",
+				"Grouped by protocol. Tap a group for every config, or Test on the card.",
 				style = MaterialTheme.typography.bodySmall,
 				modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
 			)
 		}
 		itemsIndexed(state.groups) { _, group ->
-			Row(
+			Column(
 				modifier =
 					Modifier
 						.fillMaxWidth()
@@ -116,34 +177,45 @@ private fun GroupsList(
 						.background(KaserPalette.Surface)
 						.clickable { onOpenGroup(group.protocol) }
 						.padding(16.dp),
-				verticalAlignment = Alignment.CenterVertically,
 			) {
-				Box(
-					modifier =
-						Modifier
-							.clip(RoundedCornerShape(10.dp))
-							.background(KaserPalette.GreenDeep)
-							.padding(horizontal = 10.dp, vertical = 6.dp),
-				) {
-					Text(
-						group.protocol.label,
-						color = KaserPalette.Green,
-						fontWeight = FontWeight.Bold,
-						fontSize = 13.sp,
-					)
-				}
-				Spacer(Modifier.width(14.dp))
-				Column(modifier = Modifier.weight(1f)) {
-					Text(
-						text = "${group.count} configs",
-						style = MaterialTheme.typography.bodyMedium,
-						fontWeight = FontWeight.SemiBold,
-					)
-					if (!group.protocol.connectable) {
-						Text("Copy and share only", style = MaterialTheme.typography.bodySmall)
+				Row(verticalAlignment = Alignment.CenterVertically) {
+					Box(
+						modifier =
+							Modifier
+								.clip(RoundedCornerShape(10.dp))
+								.background(KaserPalette.GreenDeep)
+								.padding(horizontal = 10.dp, vertical = 6.dp),
+					) {
+						Text(
+							group.protocol.label,
+							color = KaserPalette.Green,
+							fontWeight = FontWeight.Bold,
+							fontSize = 13.sp,
+						)
+					}
+					Spacer(Modifier.width(14.dp))
+					Column(modifier = Modifier.weight(1f)) {
+						Text(
+							text = "${group.count} configs",
+							style = MaterialTheme.typography.bodyMedium,
+							fontWeight = FontWeight.SemiBold,
+						)
+						if (!group.protocol.connectable) {
+							Text("Copy and share only", style = MaterialTheme.typography.bodySmall)
+						}
+					}
+					if (group.protocol.connectable) {
+						PillButton(text = "Test", onClick = { onTestProtocol(group.protocol) })
 					}
 				}
-				Text("Open", style = MaterialTheme.typography.labelLarge)
+				if (group.facets.isNotEmpty()) {
+					Spacer(Modifier.height(8.dp))
+					Text(
+						text = group.facets,
+						style = MaterialTheme.typography.labelSmall,
+						color = KaserPalette.Green,
+					)
+				}
 			}
 		}
 	}
@@ -230,15 +302,32 @@ private fun GroupDetail(
 			),
 			verticalArrangement = Arrangement.spacedBy(8.dp),
 		) {
-			itemsIndexed(group.rows) { _, row ->
-				NodeCard(
-					row = row,
-					onConnect = { onConnect(row) },
-					onDisconnect = onDisconnect,
-					onCopy = onCopy,
-					onShare = onShare,
-				)
-			}
+			val ranked = group.sortedFastestFirst || group.rows.any { it.tested }
+			group.rows
+				.groupBy { row ->
+					val transport = row.transport.ifEmpty { "TCP" }
+					val security = row.security.ifEmpty { "None" }
+					"$transport · $security"
+				}.forEach { (title, rows) ->
+					item(key = "section-$title") {
+						Text(
+							text = title,
+							style = MaterialTheme.typography.labelLarge,
+							color = KaserPalette.Green,
+							modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+						)
+					}
+					itemsIndexed(rows) { index, row ->
+						NodeCard(
+							row = row,
+							rank = if (ranked && row.pingMs != null) index + 1 else null,
+							onConnect = { onConnect(row) },
+							onDisconnect = onDisconnect,
+							onCopy = onCopy,
+							onShare = onShare,
+						)
+					}
+				}
 			item {
 				Row(
 					modifier =
@@ -265,6 +354,7 @@ private fun GroupDetail(
 @Composable
 private fun NodeCard(
 	row: NodeRow,
+	rank: Int?,
 	onConnect: () -> Unit,
 	onDisconnect: () -> Unit,
 	onCopy: (String) -> Unit,
@@ -281,6 +371,19 @@ private fun NodeCard(
 				.padding(14.dp),
 	) {
 		Row(verticalAlignment = Alignment.CenterVertically) {
+			if (rank != null) {
+				Box(
+					modifier = Modifier.width(26.dp),
+					contentAlignment = Alignment.Center,
+				) {
+					Text(
+						text = "$rank",
+						color = KaserPalette.Green,
+						fontWeight = FontWeight.Bold,
+						fontSize = 14.sp,
+					)
+				}
+			}
 			Column(modifier = Modifier.weight(1f)) {
 				Text(
 					text = row.name,
@@ -304,6 +407,12 @@ private fun NodeCard(
 				if (row.connected) {
 					Text("connected", color = KaserPalette.Green, fontSize = 11.sp)
 				}
+			}
+			Spacer(Modifier.width(10.dp))
+			if (row.connected) {
+				PillButton(text = "Disconnect", filled = true, onClick = onDisconnect)
+			} else {
+				PillButton(text = "Connect", filled = true, onClick = onConnect)
 			}
 		}
 		if (expanded) {

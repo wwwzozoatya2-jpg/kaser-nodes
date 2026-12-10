@@ -9,6 +9,7 @@ import com.kaser.nodes.config.Protocol
 import com.kaser.nodes.config.ProxyNode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,6 +32,9 @@ data class NodeRow(
 	val port: Int,
 	val protocol: Protocol,
 	val engineName: String?,
+	/** Transport and security as the config declares them: WebSocket, gRPC, TCP... and REALITY, TLS, None. */
+	val transport: String = "",
+	val security: String = "",
 	val pingMs: Int? = null,
 	val speedMbps: Double? = null,
 	val tested: Boolean = false,
@@ -84,6 +88,7 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 	private var groupLines: List<String> = emptyList()
 	private var pendingConnect: ProxyNode? = null
 	private var testJob: Job? = null
+	private var testAllJob: Job? = null
 	private var loadedRows: MutableList<NodeRow> = ArrayList()
 	private var pendingNoticeRow: NodeRow? = null
 
@@ -214,7 +219,10 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 		viewModelScope.launch { loadCatalog(showSpinner = false) }
 	}
 
-	fun openGroup(protocol: Protocol) {
+	fun openGroup(
+		protocol: Protocol,
+		autoTest: Boolean = false,
+	) {
 		testJob?.cancel()
 		groupLines = emptyList()
 		loadedRows = ArrayList()
@@ -224,7 +232,47 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 			groupLines = catalog.lines(protocol)
 			_group.update { it.copy(totalLines = groupLines.size) }
 			loadPage(protocol)
+			if (autoTest) testLoaded()
 		}
+	}
+
+	/** Test from the group card: opens the group and measures it without another tap. */
+	fun testProtocol(protocol: Protocol) {
+		openGroup(protocol, autoTest = true)
+	}
+
+	/**
+	 * Measures every group one after another, so "where is the fastest config" is one tap and not a
+	 * walk through each protocol. Tapping again stops it.
+	 */
+	fun testAll() {
+		if (testAllJob?.isActive == true) {
+			testAllJob?.cancel()
+			testJob?.cancel()
+			testAllJob = null
+			_group.update { it.copy(testing = false, phase = "") }
+			_state.update { it.copy(busy = null) }
+			return
+		}
+		val protocols = _state.value.groups.map { it.protocol }
+		if (protocols.isEmpty()) return
+		testAllJob =
+			viewModelScope.launch {
+				protocols.forEachIndexed { index, protocol ->
+					_state.update { it.copy(busy = "Testing ${protocol.label} · ${index + 1}/${protocols.size}") }
+					openGroup(protocol, autoTest = true)
+					// openGroup loads first, then starts the test: wait for that test to finish
+					var waited = 0
+					while (waited < 180_000) {
+						val running = testJob
+						if (running != null && !running.isActive) break
+						delay(200)
+						waited += 200
+					}
+				}
+				_state.update { it.copy(busy = null, note = "Every group tested, fastest first") }
+				testAllJob = null
+			}
 	}
 
 	private suspend fun loadPage(protocol: Protocol) {
@@ -244,6 +292,8 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 					port = node.port,
 					protocol = node.protocol,
 					engineName = engineNames.getOrNull(offset + index),
+					transport = transportOf(node),
+					security = securityOf(node),
 				),
 			)
 		}
@@ -255,6 +305,31 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 			)
 		}
 	}
+
+	/** The transport the config declares, in the words the list shows. */
+	private fun transportOf(node: ProxyNode): String {
+		val network = (node.clash["network"] as? String)?.lowercase().orEmpty()
+		return when (network) {
+			"ws" -> "WebSocket"
+			"grpc" -> "gRPC"
+			"h2", "http" -> "HTTP"
+			"kcp" -> "mKCP"
+			"quic" -> "QUIC"
+			"xhttp" -> "XHTTP"
+			"tcp", "" -> "TCP"
+			else -> network.uppercase()
+		}
+	}
+
+	/** REALITY, TLS, or neither. */
+	private fun securityOf(node: ProxyNode): String =
+		when {
+			node.clash.containsKey("reality-opts") -> "REALITY"
+			node.clash["tls"] == true -> "TLS"
+			(node.clash["security"] as? String)?.lowercase() == "tls" -> "TLS"
+			(node.clash["security"] as? String)?.lowercase() == "xtls" -> "TLS"
+			else -> "None"
+		}
 
 	fun loadMore() {
 		val protocol = _group.value.protocol ?: return
