@@ -108,6 +108,28 @@ fun NodesApp() {
 		) {
 			Header(state = state, onDisconnect = vm::disconnect)
 			Banner(state = state, onDismissNote = vm::consumeNote, onDismissError = vm::consumeError)
+			if (state.showTestWarning) {
+				AlertDialog(
+					onDismissRequest = vm::dismissTestWarning,
+					title = { Text("Testing switches your connection") },
+					text = {
+						Text(
+							"You are connected. A test points the tunnel at the configs being measured, " +
+								"so your current connection is replaced while it runs. Disconnect first, " +
+								"or continue and it will switch.",
+						)
+					},
+					confirmButton = {
+						TextButton(onClick = vm::testAfterDisconnect) { Text("Disconnect and test") }
+					},
+					dismissButton = {
+						Row {
+							TextButton(onClick = vm::testAnyway) { Text("Test anyway") }
+							TextButton(onClick = vm::dismissTestWarning) { Text("Cancel") }
+						}
+					},
+				)
+			}
 			Box(modifier = Modifier.weight(1f)) {
 				when (tab) {
 					0 ->

@@ -88,6 +88,8 @@ data class NodesUiState(
 	val ipv6: Boolean = false,
 	val testConcurrency: Int = 50,
 	val testConcurrencyWarned: Boolean = false,
+	/** True while the "this will switch your connection" question is open. */
+	val showTestWarning: Boolean = false,
 )
 
 class NodesViewModel(application: Application) : AndroidViewModel(application) {
@@ -111,6 +113,7 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 	private var testAllJob: Job? = null
 	private var loadedRows: MutableList<NodeRow> = ArrayList()
 	private var pendingNoticeRow: NodeRow? = null
+	private var testWarningAccepted = false
 
 	init {
 		refreshSettings()
@@ -573,7 +576,33 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 			NodeTestService.stop(getApplication())
 			return
 		}
+		if (_state.value.vpnRunning && !testWarningAccepted) {
+			_state.update { it.copy(showTestWarning = true) }
+			return
+		}
 		startTest()
+	}
+
+	/** Disconnects first, then tests, so the tunnel is not switched while he is on it. */
+	fun testAfterDisconnect() {
+		_state.update { it.copy(showTestWarning = false) }
+		testWarningAccepted = true
+		viewModelScope.launch {
+			disconnect()
+			delay(800)
+			startTest()
+		}
+	}
+
+	/** Goes ahead with the test knowing the connection will switch to the configs under test. */
+	fun testAnyway() {
+		_state.update { it.copy(showTestWarning = false) }
+		testWarningAccepted = true
+		startTest()
+	}
+
+	fun dismissTestWarning() {
+		_state.update { it.copy(showTestWarning = false) }
 	}
 
 	/** Kept for the group card action: it is the same whole-selection run. */
