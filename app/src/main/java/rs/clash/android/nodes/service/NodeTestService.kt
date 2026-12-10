@@ -59,6 +59,41 @@ class NodeTestService : Service() {
 		private const val CORE_MAX_CONCURRENCY = 256
 		private const val SPEED_SAMPLE = 10
 		private const val WAKE_LOCK_TIMEOUT_MS = 45 * 60 * 1000L
+
+		/** Starts a run over the current selection. */
+		fun start(
+			context: Context,
+			mode: String,
+			protocol: String?,
+			transport: String,
+			security: String,
+			country: String?,
+			query: String,
+			title: String,
+			concurrency: Int,
+		) {
+			val intent =
+				Intent(context, NodeTestService::class.java)
+					.setAction(ACTION_START)
+					.putExtra(EXTRA_MODE, mode)
+					.putExtra(EXTRA_PROTOCOL, protocol)
+					.putExtra(EXTRA_TRANSPORT, transport)
+					.putExtra(EXTRA_SECURITY, security)
+					.putExtra(EXTRA_COUNTRY, country)
+					.putExtra(EXTRA_QUERY, query)
+					.putExtra(EXTRA_TITLE, title)
+					.putExtra(EXTRA_CONCURRENCY, concurrency)
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+				context.startForegroundService(intent)
+			} else {
+				context.startService(intent)
+			}
+		}
+
+		/** Stops the run that is in progress; everything measured so far stays saved. */
+		fun stop(context: Context) {
+			context.startService(Intent(context, NodeTestService::class.java).setAction(ACTION_STOP))
+		}
 	}
 
 	override fun onBind(intent: Intent?): IBinder? = null
@@ -150,7 +185,8 @@ class NodeTestService : Service() {
 								if (measurement.pingMs != null) store.put(uri, pingMs = measurement.pingMs, at = at)
 								NodeTestRunner.results.tryEmit(NodeTestRunner.Result(uri, measurement.pingMs, at))
 								val ping = measurement.pingMs
-								if (ping != null && (bestPing == null || ping < bestPing)) {
+								val previousBest = bestPing
+								if (ping != null && (previousBest == null || ping < previousBest)) {
 									bestPing = ping
 									bestName = byName[name]?.name.orEmpty()
 								}
@@ -369,40 +405,5 @@ class NodeTestService : Service() {
 		releaseWakeLock()
 		stopForeground(STOP_FOREGROUND_REMOVE)
 		stopSelf()
-	}
-
-	/** Starts a run over the current selection. */
-	fun start(
-		context: Context,
-		mode: String,
-		protocol: String?,
-		transport: String,
-		security: String,
-		country: String?,
-		query: String,
-		title: String,
-		concurrency: Int,
-	) {
-		val intent =
-			Intent(context, NodeTestService::class.java)
-				.setAction(ACTION_START)
-				.putExtra(EXTRA_MODE, mode)
-				.putExtra(EXTRA_PROTOCOL, protocol)
-				.putExtra(EXTRA_TRANSPORT, transport)
-				.putExtra(EXTRA_SECURITY, security)
-				.putExtra(EXTRA_COUNTRY, country)
-				.putExtra(EXTRA_QUERY, query)
-				.putExtra(EXTRA_TITLE, title)
-				.putExtra(EXTRA_CONCURRENCY, concurrency)
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-			context.startForegroundService(intent)
-		} else {
-			context.startService(intent)
-		}
-	}
-
-	/** Stops the run that is in progress; everything measured so far stays saved. */
-	fun stop(context: Context) {
-		context.startService(Intent(context, NodeTestService::class.java).setAction(ACTION_STOP))
 	}
 }
