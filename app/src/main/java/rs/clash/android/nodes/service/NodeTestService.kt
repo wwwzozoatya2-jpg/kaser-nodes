@@ -150,6 +150,7 @@ class NodeTestService : Service() {
 					var done = 0
 					var bestPing: Int? = null
 					var bestName = ""
+					val startedAt = System.currentTimeMillis()
 					NodeTestRunner.status.value =
 						NodeTestRunner.Status(
 							running = true,
@@ -209,6 +210,7 @@ class NodeTestService : Service() {
 									bestName = bestName,
 									concurrency = concurrency,
 									concurrencyNote = concurrencyNote,
+									perSecond = rate(done, startedAt),
 								)
 							notifyThrottled(done, total, bestPing, concurrency)
 						}
@@ -293,6 +295,15 @@ class NodeTestService : Service() {
 					)
 			}
 		}
+	}
+
+	/** Finished configs per second since the run started, rounded down. */
+	private fun rate(
+		done: Int,
+		startedAt: Long,
+	): Int {
+		val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+		return (done * 1000L / elapsed).toInt()
 	}
 
 	private fun notifyThrottled(
