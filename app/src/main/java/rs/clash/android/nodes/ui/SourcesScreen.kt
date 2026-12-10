@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import rs.clash.android.nodes.data.NodeSource
@@ -292,19 +293,25 @@ private fun ToggleRow(
 @Composable
 private fun FlowChips(content: @Composable (Preset) -> Unit) {
 	Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-		PRESETS.chunked(3).forEach { row ->
-			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+		// two a row, each half the width: a label never has to break to fit
+		PRESETS.chunked(2).forEach { row ->
+			Row(
+				modifier = Modifier.fillMaxWidth(),
+				horizontalArrangement = Arrangement.spacedBy(8.dp),
+			) {
 				row.forEach { preset ->
 					Box(
 						modifier =
 							Modifier
+								.weight(1f)
 								.clip(RoundedCornerShape(50))
-								.background(KaserPalette.SurfaceHigh)
-								.padding(horizontal = 12.dp, vertical = 7.dp),
+								.background(KaserPalette.SurfaceHigh),
+						contentAlignment = Alignment.Center,
 					) {
 						content(preset)
 					}
 				}
+				if (row.size == 1) Spacer(Modifier.weight(1f))
 			}
 		}
 	}
