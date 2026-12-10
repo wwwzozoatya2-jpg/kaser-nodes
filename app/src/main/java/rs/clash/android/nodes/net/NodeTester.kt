@@ -10,7 +10,6 @@ import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URL
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Measures a config through the running engine: latency from the engine's own delay probe,
@@ -33,7 +32,6 @@ class NodeTester(
 		const val PING_URL = "http://cp.cloudflare.com/generate_204"
 		const val SPEED_URL = "https://speed.cloudflare.com/__down?bytes=3000000"
 		const val SPEED_TIMEOUT_MS = 6_000
-		const val MIN_CONCURRENCY = 4
 	}
 
 	/**
@@ -43,20 +41,15 @@ class NodeTester(
 	 */
 	suspend fun pingAll(
 		names: List<String>,
-		startConcurrency: Int = 12,
-		maxConcurrency: Int = 20,
+		concurrency: Int = 50,
 		timeoutMs: Int = 2000,
-		budgetMs: Long = 90_000,
 		onEach: (name: String, measurement: Measurement) -> Unit,
 	): Int {
-		var concurrency = startConcurrency
+		val size = concurrency.coerceAtLeast(1)
 		var index = 0
-		val started = System.currentTimeMillis()
 		while (index < names.size) {
-			if (System.currentTimeMillis() - started > budgetMs) break
-			val wave = names.subList(index, minOf(index + concurrency, names.size))
+			val wave = names.subList(index, minOf(index + size, names.size))
 			index += wave.size
-			val dead = AtomicInteger(0)
 			coroutineScope {
 				wave
 					.map { name ->
@@ -68,18 +61,10 @@ class NodeTester(
 								} catch (e: Exception) {
 									Measurement(error = e.message ?: "failed")
 								}
-							if (measurement.pingMs == null) dead.incrementAndGet()
 							withContext(Dispatchers.Main) { onEach(name, measurement) }
 						}
 					}.awaitAll()
 			}
-			val failed = dead.get()
-			concurrency =
-				when {
-					failed * 2 > wave.size && concurrency > MIN_CONCURRENCY -> (concurrency / 2).coerceAtLeast(MIN_CONCURRENCY)
-					failed == 0 && concurrency < maxConcurrency -> concurrency + 4
-					else -> concurrency
-				}
 		}
 		return index
 	}
