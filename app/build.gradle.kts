@@ -1,98 +1,18 @@
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ValueSource
 import org.gradle.api.provider.ValueSourceParameters
-import rs.clash.build.CargoWorkspace
 
 plugins {
 	alias(libs.plugins.android.application)
 	alias(libs.plugins.kotlin.compose)
 	alias(libs.plugins.kotlin.serialization)
 	alias(libs.plugins.ksp)
-	alias(libs.plugins.ktlint)
 }
 
-val kernelSuSource = rootProject.layout.projectDirectory.dir("kernelsu")
-val webUiSource = kernelSuSource.dir("webui")
-val npmCommand = if (System.getProperty("os.name").startsWith("Windows")) listOf("cmd", "/d", "/c", "npm") else listOf("npm")
-val installWebUiDependencies by tasks.registering(Exec::class) {
-	workingDir(webUiSource)
-	inputs.files(webUiSource.file("package.json"), webUiSource.file("package-lock.json"))
-	outputs.dir(webUiSource.dir("node_modules"))
-	commandLine(npmCommand + listOf("ci", "--include=dev", "--no-audit", "--no-fund"))
-}
-val buildKernelSuWebUi by tasks.registering(Exec::class) {
-	dependsOn(installWebUiDependencies)
-	workingDir(webUiSource)
-	inputs.files(webUiSource.asFileTree.matching { exclude("node_modules/**", "dist/**") })
-	outputs.dir(webUiSource.dir("dist"))
-	commandLine(npmCommand + listOf("run", "build"))
-}
-val kernelSuTargets =
-	mapOf("arm64-v8a" to "aarch64-linux-android", "armeabi-v7a" to "armv7-linux-androideabi", "x86_64" to "x86_64-linux-android")
-val kernelSuCargoDir = CargoWorkspace.targetDirectory(providers, kernelSuSource)
 val phoneArm64 = providers.gradleProperty("phoneArm64").map(String::toBoolean).getOrElse(false)
 val onlyAbi: String? = providers.gradleProperty("labAbi").orNull ?: if (phoneArm64) "arm64-v8a" else null
 val clashMinSdk = providers.gradleProperty("clashMinSdk").get().toInt()
-val kernelSuLaunchers =
-	kernelSuTargets.mapValues { (abi, triple) ->
-		tasks.register<Exec>("buildKernelSuLauncher" + triple.substringBefore('-').replaceFirstChar { it.uppercase() }) {
-			workingDir(kernelSuSource)
-			inputs.files(kernelSuSource.asFileTree.matching { include("Cargo.toml", "Cargo.lock", "src/**") })
-			inputs.property("ndkVersion", providers.gradleProperty("clashNdkVersion"))
-			inputs.property("minSdk", clashMinSdk)
-			val launcher = layout.buildDirectory.file("kernelsu-launchers/$abi/clash-tproxy")
-			val cargoLauncher = kernelSuCargoDir.map { it.resolve("$triple/release/clash-tproxy") }
-			inputs.property("cargoTargetDirectory", kernelSuCargoDir.map { it.absolutePath })
-			outputs.file(launcher)
-			val ndkDirectory = androidComponents.sdkComponents.ndkDirectory.get()
-			environment("ANDROID_NDK_HOME", ndkDirectory.asFile.absolutePath)
-			commandLine("cargo", "ndk", "--platform", clashMinSdk.toString(), "-t", abi)
-			args("rustc", "--release", "--locked")
-			args("--", "-C", "link-arg=-Wl,-z,max-page-size=16384")
-			doLast {
-				cargoLauncher.get().copyTo(launcher.get().asFile, overwrite = true)
-			}
-		}
-	}
-
-abstract class KernelSuModuleAssets : Sync() {
-	@get:OutputDirectory
-	abstract val assets: DirectoryProperty
-}
-
-androidComponents.onVariants { variant ->
-	val stage =
-		tasks.register<KernelSuModuleAssets>("prepare${variant.name.replaceFirstChar { it.uppercase() }}KernelSuModule") {
-			from(kernelSuSource) {
-				include("module.prop", "customize.sh", "skip_mount")
-				into("kernelsu")
-			}
-			from(buildKernelSuWebUi) { into("kernelsu/webroot") }
-			for ((abi, launcher) in kernelSuLaunchers) {
-				if (onlyAbi == null || abi == onlyAbi) {
-					from(launcher) { into("kernelsu/bin/$abi") }
-				}
-			}
-			into(assets)
-		}
-	variant.sources.assets?.addGeneratedSourceDirectory(stage, KernelSuModuleAssets::assets)
-	if (variant.name == "release") {
-		tasks.register<Zip>("packageKernelSuModule") {
-			from(stage.flatMap { it.assets.dir("kernelsu") })
-			archiveFileName.set("clash-android-tproxy.zip")
-			destinationDirectory.set(rootProject.layout.buildDirectory.dir("kernelsu"))
-		}
-	}
-}
-
-val baseVersionName = "0.6.2"
-val Project.verName: String get() = "${baseVersionName}$versionNameSuffix.${exec("git rev-parse --short HEAD")}"
-val Project.verCode: Int get() = exec("git rev-list --count HEAD").toInt()
-val Project.isDevVersion: Boolean
-	get() =
-		providers.environmentVariable("GITHUB_REF").orNull?.let { !it.startsWith("refs/tags/v") }
-			?: exec("git tag --points-at HEAD --list v*").isEmpty()
-val Project.versionNameSuffix: String get() = if (isDevVersion) ".dev" else ""
+val allAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 
 fun Project.exec(command: String): String =
 	providers
@@ -105,14 +25,17 @@ fun Project.exec(command: String): String =
 fun env(key: String): String? = System.getenv(key).let { if (it.isNullOrEmpty()) null else it }
 
 /**
+ * Kaser Nodes versions come from the release tag: the workflow sets NODES_VERSION and
+ * NODES_VERSION_CODE, and a local build falls back to a dev label.
+ */
+val releaseVersionName = env("NODES_VERSION")
+val versionNameValue: String = releaseVersionName ?: "1.0.0.dev.${exec("git rev-parse --short HEAD")}"
+val versionCodeValue: Int = env("NODES_VERSION_CODE")?.toIntOrNull() ?: exec("git rev-list --count HEAD").toInt()
+val isDevVersion = releaseVersionName == null
+
+/**
  * Resolves the version of the Android component of `rustls-platform-verifier`
- * from the Cargo lockfile.
- *
- * `rustls-platform-verifier` is a Rust crate, but on Android it calls into a
- * Kotlin component (`org.rustls.platformverifier`) which is shipped as an AAR.
- * That AAR must have exactly the same version as the
- * `rustls-platform-verifier-android` crate Cargo resolved, otherwise the JNI
- * handshake between the two halves fails at runtime.
+ * from the Cargo lockfile: the Kotlin half must match the Rust crate exactly.
  */
 abstract class RustlsPlatformVerifierVersion : ValueSource<String, RustlsPlatformVerifierVersion.Params> {
 	interface Params : ValueSourceParameters {
@@ -147,8 +70,6 @@ val rustlsPlatformVerifierVersion =
 		parameters.lockFile.set(layout.projectDirectory.file("../uniffi/Cargo.lock"))
 	}
 
-// The Kotlin component is declared without a version in the version catalog so
-// that it always tracks the Rust crate resolved by Cargo.
 configurations.configureEach {
 	resolutionStrategy.eachDependency {
 		if (requested.group == "org.rustls" && requested.name == "rustls-platform-verifier") {
@@ -171,20 +92,20 @@ android {
 			}
 	}
 	defaultConfig {
-		applicationId = "com.kaser.vpn.lab"
+		applicationId = "com.kaser.nodes"
 		minSdk = clashMinSdk
 		targetSdk = 37
-		versionCode = verCode
-		versionName = verName
+		versionCode = versionCodeValue
+		versionName = versionNameValue
 		buildConfigField("boolean", "TESTING_CHANNEL", isDevVersion.toString())
-		buildConfigField("String", "UPDATE_REPOSITORY", "\"${env("GITHUB_REPOSITORY") ?: "rust-proxy/clash-android"}\"")
+		buildConfigField("String", "UPDATE_REPOSITORY", "\"${env("GITHUB_REPOSITORY") ?: "wwwzozoatya2-jpg/kaser-nodes"}\"")
 
-		resValue("string", "app_name", "Kaser Lab")
-		resValue("string", "app_ver", verName)
+		resValue("string", "app_name", "Kaser Nodes")
+		resValue("string", "app_ver", versionNameValue)
 
 		testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 		ndk {
-			abiFilters.addAll(if (onlyAbi != null) setOf(onlyAbi) else kernelSuTargets.keys)
+			abiFilters.addAll(if (onlyAbi != null) setOf(onlyAbi) else allAbis.toSet())
 		}
 		proguardFiles(
 			getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -206,12 +127,10 @@ android {
 
 	buildTypes {
 		release {
-			// Kaser Lab has no crash reporting backend.
+			// Kaser Nodes ships without a crash reporting backend.
 			buildConfigField("boolean", "FIREBASE_ENABLED", "false")
 			isMinifyEnabled = true
 			isShrinkResources = true
-			// Kaser Lab: without a release keystore, sign with the debug key so the
-			// minified release APK installs (lab builds only, not for the family).
 			signingConfig = if (keystore != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
 		}
 		debug {
@@ -240,6 +159,7 @@ android {
 		}
 	}
 }
+
 kotlin {
 	jvmToolchain(25)
 }
@@ -267,6 +187,9 @@ dependencies {
 	implementation(libs.androidx.material.icons.extended)
 	implementation(libs.compose.destinations.core)
 
+	// Daily feed refresh.
+	implementation("androidx.work:work-runtime-ktx:2.10.0")
+
 	ksp(libs.compose.destinations.ksp)
 
 	testImplementation(libs.junit)
@@ -277,6 +200,4 @@ dependencies {
 	androidTestImplementation(libs.androidx.ui.test.junit4)
 	debugImplementation(libs.androidx.ui.tooling)
 	debugImplementation(libs.androidx.ui.test.manifest)
-
-	ktlintRuleset(libs.ktlint.compose.rules)
 }
