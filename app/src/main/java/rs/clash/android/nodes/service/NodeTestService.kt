@@ -20,12 +20,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import rs.clash.android.MainActivity
 import rs.clash.android.R
 import rs.clash.android.data.AppData
 import rs.clash.android.nodes.data.NodeRepository
 import rs.clash.android.nodes.data.ResultStore
 import rs.clash.android.nodes.data.SourceStore
+import rs.clash.android.nodes.net.DirectProbe
 import rs.clash.android.nodes.net.NodeTester
 
 /**
@@ -160,11 +162,51 @@ class NodeTestService : Service() {
 							concurrency = concurrency,
 							concurrencyNote = concurrencyNote,
 						)
-					for (batch in lines.chunked(ENGINE_BATCH)) {
-						val nodes = ArrayList<ProxyNode>(batch.size)
-						for (line in batch) ProxyUriParser.parseLine(line)?.let { nodes.add(it) }
-						if (nodes.isEmpty()) continue
-						val prepared = connection.prepareEngine(nodes)
+					// The probe opens the node's own connection from the phone's network, so it never
+					// depends on the tunnel, on the engine's URL test, or on the engine's resolver.
+					val prober = DirectProbe(applicationContext)
+					val direct = ArrayList<ProxyNode>(lines.size)
+					val engineOnly = ArrayList<ProxyNode>()
+					for (line in lines) {
+						val node = ProxyUriParser.parseLine(line) ?: continue
+						if (prober.supported(node)) direct.add(node) else engineOnly.add(node)
+					}
+					suspend fun record(node: ProxyNode, pingMs: Int?) {
+						done++
+						val at = System.currentTimeMillis()
+						// A config that did not answer is stored too, so the row keeps saying so.
+						store.put(node.uri, pingMs = pingMs ?: -1, at = at)
+						NodeTestRunner.results.tryEmit(NodeTestRunner.Result(node.uri, pingMs, at))
+						if (pingMs != null) {
+							val previousBest = bestPing
+							if (previousBest == null || pingMs < previousBest) {
+								bestPing = pingMs
+								bestName = node.name
+							}
+						}
+						NodeTestRunner.status.value =
+							NodeTestRunner.Status(
+								running = true,
+								title = title,
+								phase = "Measuring ping",
+								done = done,
+								total = total,
+								bestPing = bestPing,
+								bestName = bestName,
+								concurrency = concurrency,
+								concurrencyNote = concurrencyNote,
+								perSecond = rate(done, startedAt),
+							)
+						notifyThrottled(done, total, bestPing, concurrency)
+					}
+					if (direct.isNotEmpty()) {
+						prober.probeAll(direct, concurrency) { node, probe ->
+							withContext(Dispatchers.Main) { record(node, probe.pingMs) }
+						}
+					}
+					// QUIC configs cannot answer a TCP handshake, so those still go through the engine.
+					for (batch in engineOnly.chunked(ENGINE_BATCH)) {
+						val prepared = connection.prepareEngine(batch)
 						if (!prepared.started) {
 							// Say what stopped it. A permission prompt is asked for out loud instead of
 							// ending the run with a sentence he cannot act on.
@@ -181,38 +223,14 @@ class NodeTestService : Service() {
 								)
 							return@launch
 						}
-						val names = ClashConfigBuilder.uniqueNames(nodes)
+						val names = ClashConfigBuilder.uniqueNames(batch)
 						val byName = HashMap<String, ProxyNode>(names.size)
-						nodes.forEachIndexed { index, node -> names.getOrNull(index)?.let { byName[it] = node } }
+						batch.forEachIndexed { index, node -> names.getOrNull(index)?.let { byName[it] = node } }
 						tester.pingAll(names, concurrency = concurrency) { name, measurement ->
-							done++
-							val uri = byName[name]?.uri
-							if (uri != null) {
-								val at = System.currentTimeMillis()
-								// A config that did not answer is stored too, so the row keeps saying so.
-								store.put(uri, pingMs = measurement.pingMs ?: -1, at = at)
-								NodeTestRunner.results.tryEmit(NodeTestRunner.Result(uri, measurement.pingMs, at))
-								val ping = measurement.pingMs
-								val previousBest = bestPing
-								if (ping != null && (previousBest == null || ping < previousBest)) {
-									bestPing = ping
-									bestName = byName[name]?.name.orEmpty()
-								}
+							val node = byName[name]
+							if (node != null) {
+								withContext(Dispatchers.Main) { record(node, measurement.pingMs) }
 							}
-							NodeTestRunner.status.value =
-								NodeTestRunner.Status(
-									running = true,
-									title = title,
-									phase = "Measuring ping",
-									done = done,
-									total = total,
-									bestPing = bestPing,
-									bestName = bestName,
-									concurrency = concurrency,
-									concurrencyNote = concurrencyNote,
-									perSecond = rate(done, startedAt),
-								)
-							notifyThrottled(done, total, bestPing, concurrency)
 						}
 					}
 					// Speed is measured only for the quickest handful: the engine selects one config at a time.
