@@ -9,6 +9,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import rs.clash.android.data.AppData
 import rs.clash.android.data.FfiClashRepository
 import rs.clash.android.nodes.data.SourceStore
+import rs.clash.android.service.VpnController
 import rs.clash.android.service.VpnSessionState
 import rs.clash.android.service.VpnStartResult
 import java.io.File
@@ -23,6 +24,11 @@ class NodeConnection(
 	private val appContext = context.applicationContext
 	private val store = SourceStore(appContext)
 	private val configDir = File(appContext.filesDir, "configs").apply { mkdirs() }
+
+	private companion object {
+		/** Where the VPN service leaves the reason it could not start the core. */
+		const val ENGINE_ERROR_FILE = "engine_error.txt"
+	}
 
 	data class Outcome(
 		val started: Boolean,
@@ -85,30 +91,30 @@ class NodeConnection(
 			appContext.getSharedPreferences("file_prefs", Context.MODE_PRIVATE).getString("profile_path", null)
 		pointProfileAt(file)
 		val vpn = AppData.vpn
-		val wasRunning = vpn.session.value.running
-		val result =
-			try {
-				if (wasRunning && previous != file.absolutePath) vpn.restart() else if (wasRunning) VpnStartResult.Started else vpn.start()
-			} catch (e: Exception) {
-				return Outcome(started = false, error = e.message ?: "Could not start the tunnel")
+		// Without an observer nothing publishes the session state, so a stopped mirror would look
+		// like a dead engine before the service has even started.
+		vpn.attach()
+		try {
+			val result =
+				try {
+					startOrRestart(vpn, previous != file.absolutePath)
+				} catch (e: Exception) {
+					return Outcome(started = false, error = e.message ?: "Could not start the tunnel")
+				}
+			when (result) {
+				is VpnStartResult.PermissionRequired -> return Outcome(started = false, needsPermission = result.intent)
+				VpnStartResult.MissingProfile -> return Outcome(started = false, error = "Config file was not written")
+				VpnStartResult.Started -> Unit
 			}
-		when (result) {
-			is VpnStartResult.PermissionRequired -> return Outcome(started = false, needsPermission = result.intent)
-			VpnStartResult.MissingProfile -> return Outcome(started = false, error = "Config file was not written")
-			VpnStartResult.Started -> Unit
-		}
-		val ready =
-			withTimeoutOrNull(45_000) {
-				vpn.session.first { it.coreReady || !it.running }
+			awaitReady(vpn)?.let { return Outcome(started = false, error = it) }
+			val target = nodeName.takeIf { names.contains(it) } ?: names.firstOrNull()
+			if (target != null) {
+				runCatching { AppData.core.selectProxy(groupName, target) }
 			}
-		if (ready == null || ready !is VpnSessionState.Ready) {
-			return Outcome(started = false, error = "Tunnel did not come up")
+			return Outcome(started = true)
+		} finally {
+			vpn.detach()
 		}
-		val target = nodeName.takeIf { names.contains(it) } ?: names.firstOrNull()
-		if (target != null) {
-			runCatching { AppData.core.selectProxy(groupName, target) }
-		}
-		return Outcome(started = true)
 	}
 
 	/** Loads [nodes] into the engine without changing the running tunnel, for delay/speed tests. */
@@ -123,24 +129,65 @@ class NodeConnection(
 			appContext.getSharedPreferences("file_prefs", Context.MODE_PRIVATE).getString("profile_path", null)
 		pointProfileAt(file)
 		val vpn = AppData.vpn
-		val wasRunning = vpn.session.value.running
-		val result =
-			try {
-				if (wasRunning && previous != file.absolutePath) vpn.restart() else if (wasRunning) VpnStartResult.Started else vpn.start()
-			} catch (e: Exception) {
-				return Outcome(started = false, error = e.message ?: "Could not start the engine")
+		vpn.attach()
+		try {
+			val result =
+				try {
+					startOrRestart(vpn, previous != file.absolutePath)
+				} catch (e: Exception) {
+					return Outcome(started = false, error = e.message ?: "Could not start the engine")
+				}
+			when (result) {
+				is VpnStartResult.PermissionRequired -> return Outcome(started = false, needsPermission = result.intent)
+				VpnStartResult.MissingProfile -> return Outcome(started = false, error = "Config file was not written")
+				VpnStartResult.Started -> Unit
 			}
-		when (result) {
-			is VpnStartResult.PermissionRequired -> return Outcome(started = false, needsPermission = result.intent)
-			VpnStartResult.MissingProfile -> return Outcome(started = false, error = "Config file was not written")
-			VpnStartResult.Started -> Unit
+			awaitReady(vpn)?.let { return Outcome(started = false, error = it) }
+			return Outcome(started = true)
+		} finally {
+			vpn.detach()
 		}
-		val ready = withTimeoutOrNull(45_000) { vpn.session.first { it.coreReady || !it.running } }
-		if (ready == null || ready !is VpnSessionState.Ready) {
-			return Outcome(started = false, error = "Engine did not come up")
-		}
-		return Outcome(started = true)
 	}
+
+	private suspend fun startOrRestart(
+		vpn: VpnController,
+		profileChanged: Boolean,
+	): VpnStartResult {
+		val wasRunning = vpn.session.value.running
+		return when {
+			wasRunning && profileChanged -> vpn.restart()
+			wasRunning -> VpnStartResult.Started
+			else -> vpn.start()
+		}
+	}
+
+	/**
+	 * Waits for the core to report ready and says plainly why it did not: the service's own words
+	 * when it left a reason behind, a timeout when it stayed silent.
+	 */
+	private suspend fun awaitReady(vpn: VpnController): String? {
+		val started = withTimeoutOrNull(15_000) { vpn.session.first { it.running } }
+		if (started == null) {
+			return engineReason() ?: "The VPN service did not start in 15 seconds"
+		}
+		val settled = withTimeoutOrNull(45_000) { vpn.session.first { it.coreReady || !it.running } }
+		if (settled == null) {
+			return engineReason() ?: "The engine did not report ready in 45 seconds"
+		}
+		if (settled !is VpnSessionState.Ready) {
+			return engineReason() ?: "The engine stopped before it was ready"
+		}
+		return null
+	}
+
+	private fun engineReason(): String? =
+		runCatching {
+			File(appContext.filesDir, ENGINE_ERROR_FILE)
+				.takeIf { it.isFile }
+				?.readText()
+				?.trim()
+				?.takeIf { it.isNotEmpty() }
+		}.getOrNull()
 
 	fun mixedPort(): Int? = AppData.vpn.session.value.mixedPort
 
