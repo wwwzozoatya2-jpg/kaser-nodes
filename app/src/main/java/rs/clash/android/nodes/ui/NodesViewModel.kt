@@ -128,9 +128,10 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 						hint =
 							when {
 								status.error != null -> status.error.orEmpty()
-								status.running && status.bestPing != null -> "best so far ${status.bestPing} ms \u00b7 ${status.bestName}"
-								status.running && status.concurrencyNote.isNotEmpty() -> status.concurrencyNote + " \u00b7 speed on the ${'$'}SPEED_SAMPLE fastest"
-								status.running -> "Ping runs in parallel \u00b7 speed on the ${'$'}SPEED_SAMPLE fastest"
+								status.running && status.bestPing != null ->
+									"best so far ${status.bestPing} ms \u00b7 ${status.bestName} \u00b7 ${status.concurrencyNote}"
+								status.running && status.concurrencyNote.isNotEmpty() -> status.concurrencyNote + " \u00b7 speed on the $SPEED_SAMPLE fastest"
+								status.running -> "Ping runs in parallel \u00b7 speed on the $SPEED_SAMPLE fastest"
 								else -> ""
 							},
 					)
