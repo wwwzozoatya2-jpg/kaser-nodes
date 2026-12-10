@@ -19,11 +19,13 @@ import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.graphics.luminance
 import androidx.core.content.ContextCompat
 import rs.clash.android.data.AppData
 import rs.clash.android.diagnostics.ProxyDiagnostics
-import rs.clash.android.theme.ClashAndroidTheme
+import rs.clash.android.nodes.data.RefreshScheduler
+import rs.clash.android.nodes.data.SourceStore
+import rs.clash.android.nodes.ui.KaserNodesTheme
+import rs.clash.android.nodes.ui.NodesApp
 import rs.clash.android.ui.AppUpdateDialog
 import rs.clash.android.util.manualUiScale
 import rs.clash.android.util.recommendedUiScale
@@ -79,23 +81,21 @@ class MainActivity : ComponentActivity() {
 		requestNotificationPermission()
 
 		setContent {
-			ClashAndroidTheme {
-				val lightSurface = MaterialTheme.colorScheme.surface.luminance() > 0.5f
-				LaunchedEffect(lightSurface) {
-					val bars =
-						if (lightSurface) {
-							SystemBarStyle.light(Color.TRANSPARENT, Color.DKGRAY)
-						} else {
-							SystemBarStyle.dark(Color.TRANSPARENT)
-						}
+			KaserNodesTheme {
+				LaunchedEffect(Unit) {
+					val bars = SystemBarStyle.dark(Color.TRANSPARENT)
 					enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
 				}
 				Surface(color = MaterialTheme.colorScheme.background) {
-					ClashApp()
+					NodesApp()
 					if (!BuildConfig.DEBUG && updates.visible) AppUpdateDialog(updates)
 				}
 			}
 		}
+
+		// Keep the feeds fresh in the background on the interval the user picked.
+		val store = SourceStore(this)
+		if (store.autoRefresh) RefreshScheduler.schedule(this, store.refreshHours)
 	}
 
 	override fun onStart() {
