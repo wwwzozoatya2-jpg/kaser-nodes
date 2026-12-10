@@ -14,10 +14,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,20 +33,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kaser.nodes.config.Protocol
+import rs.clash.android.nodes.data.NodeRepository
 
+/**
+ * The Nodes tab: browse by protocol, transport, security and country, search everything, keep a
+ * shortlist, and test. The list is paged, so a 110k-config feed never renders at once.
+ */
 @Composable
 fun GroupsScreen(
 	state: NodesUiState,
 	group: GroupState,
-	onOpenGroup: (Protocol) -> Unit,
+	onOpenGroup: (NodeRepository.GroupSummary) -> Unit,
 	onCloseGroup: () -> Unit,
 	onLoadMore: () -> Unit,
 	onTest: () -> Unit,
-	onTestProtocol: (Protocol) -> Unit,
+	onTestProtocol: (NodeRepository.GroupSummary) -> Unit,
 	onTestAll: () -> Unit,
 	onToggleSort: () -> Unit,
 	onConnect: (NodeRow) -> Unit,
@@ -50,19 +60,25 @@ fun GroupsScreen(
 	onShare: (String) -> Unit,
 	onCopyAll: () -> Unit,
 	onShareAll: () -> Unit,
+	onCountry: (String?) -> Unit,
+	onSearch: (String) -> Unit,
+	onOpenFavourites: () -> Unit,
+	onFavourite: (NodeRow) -> Unit,
 ) {
-	val protocol = group.protocol
-	val testing = state.busy?.startsWith("Testing") == true || group.testing
-	if (protocol == null) {
+	if (group.mode.isEmpty()) {
 		GroupsList(
 			state = state,
-			testing = testing,
+			testing = state.busy?.startsWith("Testing") == true,
 			onOpenGroup = onOpenGroup,
 			onTestProtocol = onTestProtocol,
 			onTestAll = onTestAll,
+			onCountry = onCountry,
+			onSearch = onSearch,
+			onOpenFavourites = onOpenFavourites,
 		)
 	} else {
 		GroupDetail(
+			state = state,
 			group = group,
 			onCloseGroup = onCloseGroup,
 			onLoadMore = onLoadMore,
@@ -74,7 +90,76 @@ fun GroupsScreen(
 			onShare = onShare,
 			onCopyAll = onCopyAll,
 			onShareAll = onShareAll,
+			onCountry = onCountry,
+			onFavourite = onFavourite,
 		)
+	}
+}
+
+@Composable
+private fun SearchBar(
+	query: String,
+	onSearch: (String) -> Unit,
+) {
+	var text by remember { mutableStateOf(query) }
+	OutlinedTextField(
+		value = text,
+		onValueChange = { text = it },
+		modifier =
+			Modifier
+				.fillMaxWidth()
+				.clip(RoundedCornerShape(14.dp)),
+		placeholder = { Text("Search name, server or country") },
+		singleLine = true,
+		keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+		keyboardActions = KeyboardActions(onSearch = { onSearch(text) }),
+		trailingIcon = {
+			Text(
+				text = "Find",
+				color = KaserPalette.Green,
+				fontWeight = FontWeight.SemiBold,
+				modifier =
+					Modifier
+						.clickable { onSearch(text) }
+						.padding(8.dp),
+			)
+		},
+	)
+}
+
+/** One scrolling row of country chips, with how many configs each holds. */
+@Composable
+private fun CountryRow(
+	countries: List<NodeRepository.CountryCount>,
+	selected: String?,
+	onSelect: (String?) -> Unit,
+) {
+	if (countries.size < 2) return
+	val total = countries.sumOf { it.count }
+	val shown = ArrayList<NodeRepository.CountryCount>(16)
+	countries.take(20).forEach { shown.add(it) }
+	if (selected != null && shown.none { it.country == selected }) {
+		countries.firstOrNull { it.country == selected }?.let { shown.add(0, it) }
+	}
+	LazyRow(
+		modifier = Modifier.fillMaxWidth(),
+		horizontalArrangement = Arrangement.spacedBy(8.dp),
+		contentPadding = PaddingValues(vertical = 2.dp),
+	) {
+		item {
+			PillButton(
+				text = "All $total",
+				filled = selected == null,
+				onClick = { onSelect(null) },
+			)
+		}
+		items(shown) { country ->
+			PillButton(
+				text = "${country.country} ${country.count}",
+				filled = selected == country.country,
+				onClick = { onSelect(if (selected == country.country) null else country.country) },
+			)
+		}
 	}
 }
 
@@ -82,28 +167,13 @@ fun GroupsScreen(
 private fun GroupsList(
 	state: NodesUiState,
 	testing: Boolean,
-	onOpenGroup: (Protocol) -> Unit,
-	onTestProtocol: (Protocol) -> Unit,
+	onOpenGroup: (NodeRepository.GroupSummary) -> Unit,
+	onTestProtocol: (NodeRepository.GroupSummary) -> Unit,
 	onTestAll: () -> Unit,
+	onCountry: (String?) -> Unit,
+	onSearch: (String) -> Unit,
+	onOpenFavourites: () -> Unit,
 ) {
-	if (state.groups.isEmpty()) {
-		Column(
-			modifier =
-				Modifier
-					.fillMaxSize()
-					.padding(24.dp),
-			verticalArrangement = Arrangement.Center,
-			horizontalAlignment = Alignment.CenterHorizontally,
-		) {
-			Text("No configs yet", style = MaterialTheme.typography.titleMedium)
-			Spacer(Modifier.height(6.dp))
-			Text(
-				"Add a source on the Sources tab and refresh.",
-				style = MaterialTheme.typography.bodySmall,
-			)
-		}
-		return
-	}
 	LazyColumn(
 		modifier =
 			Modifier
@@ -112,6 +182,41 @@ private fun GroupsList(
 		contentPadding = PaddingValues(vertical = 12.dp),
 		verticalArrangement = Arrangement.spacedBy(10.dp),
 	) {
+		item { SearchBar(state.query, onSearch) }
+		item { CountryRow(state.countries, state.country, onCountry) }
+		if (state.favouriteCount > 0) {
+			item {
+				Row(
+					modifier =
+						Modifier
+							.fillMaxWidth()
+							.clip(RoundedCornerShape(16.dp))
+							.background(KaserPalette.Surface)
+							.clickable { onOpenFavourites() }
+							.padding(16.dp),
+					verticalAlignment = Alignment.CenterVertically,
+				) {
+					Text(
+						text = "\u2605",
+						color = KaserPalette.Green,
+						fontSize = 18.sp,
+					)
+					Spacer(Modifier.width(12.dp))
+					Column(modifier = Modifier.weight(1f)) {
+						Text(
+							text = "Favourites",
+							style = MaterialTheme.typography.bodyMedium,
+							fontWeight = FontWeight.SemiBold,
+						)
+						Text(
+							text = "${state.favouriteCount} kept",
+							style = MaterialTheme.typography.bodySmall,
+						)
+					}
+					Text("Open", style = MaterialTheme.typography.labelLarge)
+				}
+			}
+		}
 		item {
 			Column(
 				modifier =
@@ -161,21 +266,47 @@ private fun GroupsList(
 				}
 			}
 		}
+		if (state.groups.isEmpty()) {
+			item {
+				Column(
+					modifier =
+						Modifier
+							.fillMaxWidth()
+							.padding(24.dp),
+					horizontalAlignment = Alignment.CenterHorizontally,
+				) {
+					Text(
+						text = if (state.totalConfigs == 0) "No configs yet" else "Nothing in this country",
+						style = MaterialTheme.typography.titleMedium,
+					)
+					Spacer(Modifier.height(6.dp))
+					Text(
+						text =
+							if (state.totalConfigs == 0) {
+								"Add a source on the Sources tab and refresh."
+							} else {
+								"Pick another country above, or All."
+							},
+						style = MaterialTheme.typography.bodySmall,
+					)
+				}
+			}
+		}
 		item {
 			Text(
-				"Grouped by protocol. Tap a group for every config, or Test on the card.",
+				"Tap a card for its configs, or Test to measure it here.",
 				style = MaterialTheme.typography.bodySmall,
 				modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
 			)
 		}
-		itemsIndexed(state.groups) { _, group ->
+		itemsIndexed(state.groups) { _, card ->
 			Column(
 				modifier =
 					Modifier
 						.fillMaxWidth()
 						.clip(RoundedCornerShape(16.dp))
 						.background(KaserPalette.Surface)
-						.clickable { onOpenGroup(group.protocol) }
+						.clickable { onOpenGroup(card) }
 						.padding(16.dp),
 			) {
 				Row(verticalAlignment = Alignment.CenterVertically) {
@@ -187,7 +318,7 @@ private fun GroupsList(
 								.padding(horizontal = 10.dp, vertical = 6.dp),
 					) {
 						Text(
-							group.protocol.label,
+							card.protocol.label,
 							color = KaserPalette.Green,
 							fontWeight = FontWeight.Bold,
 							fontSize = 13.sp,
@@ -196,25 +327,18 @@ private fun GroupsList(
 					Spacer(Modifier.width(14.dp))
 					Column(modifier = Modifier.weight(1f)) {
 						Text(
-							text = "${group.count} configs",
+							text = card.facet,
 							style = MaterialTheme.typography.bodyMedium,
 							fontWeight = FontWeight.SemiBold,
 						)
-						if (!group.protocol.connectable) {
-							Text("Copy and share only", style = MaterialTheme.typography.bodySmall)
-						}
+						Text(
+							text = "${card.count} configs" + if (card.protocol.connectable) "" else " \u00b7 copy and share only",
+							style = MaterialTheme.typography.bodySmall,
+						)
 					}
-					if (group.protocol.connectable) {
-						PillButton(text = "Test", onClick = { onTestProtocol(group.protocol) })
+					if (card.protocol.connectable) {
+						PillButton(text = "Test", onClick = { onTestProtocol(card) })
 					}
-				}
-				if (group.facets.isNotEmpty()) {
-					Spacer(Modifier.height(8.dp))
-					Text(
-						text = group.facets,
-						style = MaterialTheme.typography.labelSmall,
-						color = KaserPalette.Green,
-					)
 				}
 			}
 		}
@@ -223,6 +347,7 @@ private fun GroupsList(
 
 @Composable
 private fun GroupDetail(
+	state: NodesUiState,
 	group: GroupState,
 	onCloseGroup: () -> Unit,
 	onLoadMore: () -> Unit,
@@ -234,22 +359,38 @@ private fun GroupDetail(
 	onShare: (String) -> Unit,
 	onCopyAll: () -> Unit,
 	onShareAll: () -> Unit,
+	onCountry: (String?) -> Unit,
+	onFavourite: (NodeRow) -> Unit,
 ) {
 	Column(modifier = Modifier.fillMaxSize()) {
-		Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+		Column(
+			modifier =
+				Modifier
+					.fillMaxWidth()
+					.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 6.dp),
+		) {
 			Row(verticalAlignment = Alignment.CenterVertically) {
-				PillButton(text = "Back", onClick = onCloseGroup)
-				Spacer(Modifier.width(10.dp))
 				Column(modifier = Modifier.weight(1f)) {
 					Text(
-						text = group.protocol?.label ?: "",
+						text = group.protocol?.label ?: group.title,
 						style = MaterialTheme.typography.titleMedium,
+						fontWeight = FontWeight.Bold,
 					)
 					Text(
-						text = "${group.rows.size} of ${group.totalLines} loaded",
+						text =
+							if (group.mode == "group") {
+								"${group.title} \u00b7 ${group.totalLines} configs"
+							} else {
+								"${group.totalLines} configs"
+							},
 						style = MaterialTheme.typography.bodySmall,
 					)
 				}
+				PillButton(text = "Back", onClick = onCloseGroup)
+			}
+			if (group.mode == "group") {
+				Spacer(Modifier.height(6.dp))
+				CountryRow(state.countries, state.country, onCountry)
 			}
 			Spacer(Modifier.height(8.dp))
 			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -271,7 +412,7 @@ private fun GroupDetail(
 				Text(
 					text =
 						if (group.target > 0) {
-							"${group.phase} · ${group.done}/${group.target}"
+							"${group.phase} \u00b7 ${group.done}/${group.target}"
 						} else {
 							group.phase
 						},
@@ -294,40 +435,27 @@ private fun GroupDetail(
 		}
 		LazyColumn(
 			modifier = Modifier.fillMaxSize(),
-			contentPadding = PaddingValues(
-				start = 14.dp,
-				end = 14.dp,
-				top = 4.dp,
-				bottom = 16.dp,
-			),
+			contentPadding =
+				PaddingValues(
+					start = 14.dp,
+					end = 14.dp,
+					top = 4.dp,
+					bottom = 16.dp,
+				),
 			verticalArrangement = Arrangement.spacedBy(8.dp),
 		) {
 			val ranked = group.sortedFastestFirst || group.rows.any { it.tested }
-			group.rows
-				.groupBy { row ->
-					val transport = row.transport.ifEmpty { "TCP" }
-					val security = row.security.ifEmpty { "None" }
-					"$transport · $security"
-				}.forEach { (title, rows) ->
-					item(key = "section-$title") {
-						Text(
-							text = title,
-							style = MaterialTheme.typography.labelLarge,
-							color = KaserPalette.Green,
-							modifier = Modifier.padding(start = 4.dp, top = 8.dp),
-						)
-					}
-					itemsIndexed(rows) { index, row ->
-						NodeCard(
-							row = row,
-							rank = if (ranked && row.pingMs != null) index + 1 else null,
-							onConnect = { onConnect(row) },
-							onDisconnect = onDisconnect,
-							onCopy = onCopy,
-							onShare = onShare,
-						)
-					}
-				}
+			itemsIndexed(group.rows) { index, row ->
+				NodeCard(
+					row = row,
+					rank = if (ranked && row.pingMs != null) index + 1 else null,
+					onConnect = { onConnect(row) },
+					onDisconnect = onDisconnect,
+					onCopy = onCopy,
+					onShare = onShare,
+					onFavourite = { onFavourite(row) },
+				)
+			}
 			item {
 				Row(
 					modifier =
@@ -336,7 +464,7 @@ private fun GroupDetail(
 							.padding(vertical = 10.dp),
 					horizontalArrangement = Arrangement.Center,
 				) {
-					if (group.rows.size < group.totalLines) {
+					if (group.rows.size < group.totalLines || group.mode == "search") {
 						PillButton(
 							text = if (group.loading) "Loading..." else "Load more",
 							enabled = !group.loading,
@@ -359,6 +487,7 @@ private fun NodeCard(
 	onDisconnect: () -> Unit,
 	onCopy: (String) -> Unit,
 	onShare: (String) -> Unit,
+	onFavourite: () -> Unit,
 ) {
 	var expanded by remember { mutableStateOf(false) }
 	Column(
@@ -398,17 +527,37 @@ private fun NodeCard(
 				)
 			}
 			Column(horizontalAlignment = Alignment.End) {
-				if (row.pingMs != null) {
-					Text("${row.pingMs} ms", color = KaserPalette.Green, fontSize = 12.sp)
-				}
-				if (row.speedMbps != null) {
-					Text(formatSpeed(row.speedMbps), color = KaserPalette.Amber, fontSize = 12.sp)
-				}
+				val ping = row.pingMs
+				val speed = row.speedMbps
+				Text(
+					text =
+						when {
+							ping != null && speed != null -> "$ping ms \u00b7 ${speed.toString().take(4)} Mbps"
+							ping != null -> "$ping ms"
+							else -> "not tested"
+						},
+					style = MaterialTheme.typography.labelSmall,
+					color = if (ping != null) KaserPalette.Green else MaterialTheme.colorScheme.onSurfaceVariant,
+				)
+				Text(
+					text = ageLabel(row.testedAt),
+					style = MaterialTheme.typography.labelSmall,
+				)
 				if (row.connected) {
 					Text("connected", color = KaserPalette.Green, fontSize = 11.sp)
 				}
 			}
-			Spacer(Modifier.width(10.dp))
+			Spacer(Modifier.width(8.dp))
+			Text(
+				text = if (row.favourite) "\u2605" else "\u2606",
+				color = KaserPalette.Green,
+				fontSize = 18.sp,
+				modifier =
+					Modifier
+						.clickable { onFavourite() }
+						.padding(6.dp),
+			)
+			Spacer(Modifier.width(2.dp))
 			if (row.connected) {
 				PillButton(text = "Disconnect", filled = true, onClick = onDisconnect)
 			} else {
@@ -417,21 +566,27 @@ private fun NodeCard(
 		}
 		if (expanded) {
 			Spacer(Modifier.height(10.dp))
-			ThinDivider()
-			Spacer(Modifier.height(10.dp))
-			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-				if (row.connected) {
-					PillButton(text = "Disconnect", filled = true, onClick = onDisconnect)
-				} else {
-					PillButton(text = "Connect", filled = true, onClick = onConnect)
-				}
-				PillButton(text = "Copy link", onClick = { onCopy(row.uri) })
-			}
+			Text(
+				text = "${row.transport} \u00b7 ${row.security}",
+				style = MaterialTheme.typography.bodySmall,
+				color = KaserPalette.Green,
+			)
 			Spacer(Modifier.height(8.dp))
 			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-				PillButton(text = "Copy server", onClick = { onCopy("${row.server}:${row.port}") })
+				PillButton(text = "Copy", onClick = { onCopy(row.uri) })
 				PillButton(text = "Share", onClick = { onShare(row.uri) })
 			}
 		}
+	}
+}
+
+/** "tested 4m ago", or "stale" once a measurement is over half an hour old. */
+private fun ageLabel(testedAt: Long): String {
+	if (testedAt <= 0L) return ""
+	val minutes = (System.currentTimeMillis() - testedAt) / 60_000L
+	return when {
+		minutes < 1L -> "just tested"
+		minutes < 60L -> if (minutes > 30L) "stale \u00b7 ${minutes}m ago" else "${minutes}m ago"
+		else -> "stale \u00b7 ${minutes / 60L}h ago"
 	}
 }
