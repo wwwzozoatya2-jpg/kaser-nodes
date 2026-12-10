@@ -11,6 +11,11 @@ object ClashConfigBuilder {
 		val ipv6: Boolean = false,
 		val groupName: String = DEFAULT_GROUP,
 		val logLevel: String = "warning",
+		/**
+		 * Leave name resolution to the phone. The test engine dials hundreds of configs at once and
+		 * must not queue their server names behind a tunnel or behind a resolver the network blocks.
+		 */
+		val systemDns: Boolean = false,
 	)
 
 	/** Result carries the YAML plus the names the engine will know each node by. */
@@ -35,10 +40,15 @@ object ClashConfigBuilder {
 		sb.append("mode: rule\n")
 		sb.append("log-level: ").append(options.logLevel).append('\n')
 		sb.append("ipv6: ").append(options.ipv6).append('\n')
-		sb.append("dns:\n")
-		sb.append("  enable: true\n")
-		sb.append("  ipv6: ").append(options.ipv6).append('\n')
-		sb.append("  nameserver:\n    - 1.1.1.1\n    - 8.8.8.8\n")
+		if (options.systemDns) {
+			sb.append("dns:\n")
+			sb.append("  enable: false\n")
+		} else {
+			sb.append("dns:\n")
+			sb.append("  enable: true\n")
+			sb.append("  ipv6: ").append(options.ipv6).append('\n')
+			sb.append("  nameserver:\n    - 1.1.1.1\n    - 8.8.8.8\n")
+		}
 		sb.append("proxies:\n")
 		if (usable.isEmpty()) {
 			sb.append("  []\n")
