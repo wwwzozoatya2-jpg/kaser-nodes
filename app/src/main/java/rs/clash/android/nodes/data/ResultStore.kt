@@ -18,11 +18,15 @@ class ResultStore(context: Context) {
 		val ping = parts[0].toIntOrNull()?.takeIf { it > 0 }
 		val speed = parts[1].toDoubleOrNull()?.takeIf { it > 0.0 }
 		val at = parts[2].toLongOrNull() ?: 0L
-		if (ping == null && speed == null) return null
+		// An entry with no numbers is a config that was tried and did not answer; it is still a
+		// result, so the row says "no reply" instead of "not tested".
 		return Cached(ping, speed, at)
 	}
 
-	/** Stores a fresh number, keeping the other one from the previous run when this run had none. */
+	/**
+	 * Stores a fresh number, keeping the other one from the previous run when this run had none.
+	 * A [pingMs] of -1 records that the config was tried and did not answer.
+	 */
 	fun put(
 		uri: String,
 		pingMs: Int? = null,
@@ -32,7 +36,7 @@ class ResultStore(context: Context) {
 		val old = get(uri)
 		val ping = pingMs ?: old?.pingMs
 		val speed = speedMbps ?: old?.speedMbps
-		if (ping == null && speed == null) return
+		if (ping == null && speed == null && pingMs == null) return
 		prefs.edit().putString(key(uri), "${ping ?: -1}|${speed ?: -1.0}|$at").apply()
 	}
 

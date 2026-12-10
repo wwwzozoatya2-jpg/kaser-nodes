@@ -104,7 +104,7 @@ class SourceStore(
 
 	/** How many configs are probed at the same time. */
 	var testConcurrency: Int
-		get() = prefs.getInt(KEY_TEST_CONCURRENCY, 50)
+		get() = prefs.getInt(KEY_TEST_CONCURRENCY, 200)
 		set(value) = prefs.edit().putInt(KEY_TEST_CONCURRENCY, value.coerceIn(1, 2000)).apply()
 
 	/** True once the user has been warned that a very high number can be rough. */
