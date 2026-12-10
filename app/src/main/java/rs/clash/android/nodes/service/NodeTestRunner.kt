@@ -21,6 +21,8 @@ object NodeTestRunner {
 		/** How many probes are actually running at once, and whether the core limited it. */
 		val concurrency: Int = 0,
 		val concurrencyNote: String = "",
+		/** Configs finished per second, so the screen shows whether the run is really moving. */
+		val perSecond: Int = 0,
 		val error: String? = null,
 	)
 

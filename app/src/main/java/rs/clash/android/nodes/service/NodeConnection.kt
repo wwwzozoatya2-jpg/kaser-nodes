@@ -46,8 +46,10 @@ class NodeConnection(
 	fun writeConfig(
 		nodes: List<ProxyNode>,
 		groupName: String = ClashConfigBuilder.DEFAULT_GROUP,
+		forTest: Boolean = false,
 	): Pair<File, List<String>> {
-		val built = ClashConfigBuilder.build(nodes, builderOptions().copy(groupName = groupName))
+		val options = builderOptions().copy(groupName = groupName, systemDns = forTest)
+		val built = ClashConfigBuilder.build(nodes, options)
 		val hash = built.yaml.hashCode().toUInt().toString(16)
 		val file = File(configDir, "nodes-$hash.yaml")
 		if (!file.isFile || file.length() == 0L) {
@@ -123,7 +125,7 @@ class NodeConnection(
 		groupName: String = ClashConfigBuilder.DEFAULT_GROUP,
 	): Outcome {
 		if (nodes.isEmpty()) return Outcome(started = false, error = "Nothing to test")
-		val (file, _) = writeConfig(nodes, groupName)
+		val (file, _) = writeConfig(nodes, groupName, forTest = true)
 		applyEngineSettings()
 		val previous =
 			appContext.getSharedPreferences("file_prefs", Context.MODE_PRIVATE).getString("profile_path", null)
