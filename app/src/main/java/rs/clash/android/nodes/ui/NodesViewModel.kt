@@ -343,7 +343,7 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 			if (!store.nodeNoticeSeen) {
 				pendingNoticeRow = row
 				_state.update { it.copy(showNodeNotice = true) }
-				return
+				return@launch
 			}
 			val node = withContext(Dispatchers.Default) { com.kaser.nodes.config.ProxyUriParser.parseLine(row.uri) }
 			if (node == null || !node.connectable) {
