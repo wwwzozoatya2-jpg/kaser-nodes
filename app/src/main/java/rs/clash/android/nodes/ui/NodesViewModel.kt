@@ -65,6 +65,8 @@ data class GroupState(
 	val sortedFastestFirst: Boolean = false,
 	/** How many probes the running test has in flight, 0 when nothing is running. */
 	val concurrency: Int = 0,
+	/** Configs finished per second in the running test, 0 when nothing is running. */
+	val perSecond: Int = 0,
 	/** One line under the progress bar explaining what the run does. */
 	val hint: String = "",
 )
@@ -126,6 +128,7 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 						testing = status.running,
 						phase = status.phase,
 						concurrency = if (status.running) status.concurrency else 0,
+						perSecond = if (status.running) status.perSecond else 0,
 						done = status.done,
 						target = status.total,
 						hint =
