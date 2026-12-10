@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,6 +78,25 @@ fun NodesApp() {
 			}
 		LaunchedEffect(permission) {
 			permission?.let { launcher.launch(it) }
+		}
+
+		if (state.showNodeNotice) {
+			AlertDialog(
+				onDismissRequest = vm::acknowledgeNodeNotice,
+				confirmButton = {
+					TextButton(onClick = vm::acknowledgeNodeNotice) {
+						Text("I understand")
+					}
+				},
+				title = { Text("Before you connect") },
+				text = {
+					Text(
+						"Nodes come from public third-party feeds. Top and verified are freshness " +
+							"labels from the feed, not a safety guarantee. Whoever runs a node can see " +
+							"the traffic that passes through it. Connect only if you accept that.",
+					)
+				},
+			)
 		}
 
 		Column(

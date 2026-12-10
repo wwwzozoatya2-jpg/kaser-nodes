@@ -59,6 +59,7 @@ data class NodesUiState(
 	val error: String? = null,
 	val vpnRunning: Boolean = false,
 	val connectedUri: String? = null,
+	val showNodeNotice: Boolean = false,
 	val autoRefresh: Boolean = true,
 	val refreshHours: Int = 24,
 	val allowLan: Boolean = false,
@@ -84,6 +85,7 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 	private var pendingConnect: ProxyNode? = null
 	private var testJob: Job? = null
 	private var loadedRows: MutableList<NodeRow> = ArrayList()
+	private var pendingNoticeRow: NodeRow? = null
 
 	init {
 		refreshSettings()
@@ -120,6 +122,16 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 				fetchedAt = catalog.fetchedAt,
 				busy = null,
 			)
+		}
+		val connectedUri = _state.value.connectedUri
+		if (connectedUri != null && catalog.byProtocol.values.none { it.contains(connectedUri) }) {
+			_state.update {
+				it.copy(
+					note =
+						"The node you are connected to is no longer in the feed. " +
+							"You stay on it until you disconnect or pick another one.",
+				)
+			}
 		}
 		_group.update { it.copy(totalLines = catalog.count(it.protocol ?: Protocol.VLESS)) }
 		if (catalog.total == 0 && showSpinner) refreshAll()
@@ -253,6 +265,11 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 	fun connect(row: NodeRow) {
 		viewModelScope.launch {
 			_state.update { it.copy(busy = "Connecting", error = null) }
+			if (!store.nodeNoticeSeen) {
+				pendingNoticeRow = row
+				_state.update { it.copy(showNodeNotice = true) }
+				return
+			}
 			val node = withContext(Dispatchers.Default) { com.kaser.nodes.config.ProxyUriParser.parseLine(row.uri) }
 			if (node == null || !node.connectable) {
 				_state.update { it.copy(busy = null, error = "This config cannot be run by the engine") }
@@ -316,6 +333,15 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 			loadedRows = loadedRows.map { it.copy(connected = false) }.toMutableList()
 			_group.update { it.copy(rows = loadedRows.toList()) }
 		}
+	}
+
+	/** Called when the user reads the third-party node notice on the first connection. */
+	fun acknowledgeNodeNotice() {
+		store.nodeNoticeSeen = true
+		_state.update { it.copy(showNodeNotice = false) }
+		val row = pendingNoticeRow ?: return
+		pendingNoticeRow = null
+		connect(row)
 	}
 
 	/** Delay-tests what is loaded, then measures speed for the quickest few. */
