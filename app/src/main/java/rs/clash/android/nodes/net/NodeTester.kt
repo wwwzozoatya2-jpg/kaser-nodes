@@ -45,7 +45,7 @@ class NodeTester(
 		names: List<String>,
 		concurrency: Int = 50,
 		timeoutMs: Int = 1500,
-		onEach: (name: String, measurement: Measurement) -> Unit,
+		onEach: suspend (name: String, measurement: Measurement) -> Unit,
 	): Int {
 		val size = concurrency.coerceAtLeast(1)
 		var index = 0
