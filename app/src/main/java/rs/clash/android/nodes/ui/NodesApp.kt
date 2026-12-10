@@ -126,7 +126,7 @@ fun NodesApp() {
 						GroupsScreen(
 							state = state,
 							group = group,
-							onOpenGroup = vm::openGroup,
+							onOpenGroup = vm::openSummary,
 							onCloseGroup = vm::closeGroup,
 							onLoadMore = vm::loadMore,
 							onTest = vm::testLoaded,
@@ -139,6 +139,10 @@ fun NodesApp() {
 							onShare = share,
 							onCopyAll = { copy(vm.loadedUris().joinToString("\n")) },
 							onShareAll = { share(vm.loadedUris().joinToString("\n")) },
+							onCountry = vm::setCountry,
+							onSearch = vm::openSearch,
+							onOpenFavourites = vm::openFavourites,
+							onFavourite = vm::toggleFavourite,
 						)
 					else ->
 						SettingsScreen(

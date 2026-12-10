@@ -38,11 +38,18 @@ data class NodeRow(
 	val pingMs: Int? = null,
 	val speedMbps: Double? = null,
 	val tested: Boolean = false,
+	val testedAt: Long = 0L,
+	val favourite: Boolean = false,
 	val connected: Boolean = false,
 )
 
 data class GroupState(
 	val protocol: Protocol? = null,
+	/** Which kind of list is open: "group", "search" or "favourites". Empty means the group list. */
+	val mode: String = "",
+	val title: String = "",
+	val transport: String = "",
+	val security: String = "",
 	val rows: List<NodeRow> = emptyList(),
 	val totalLines: Int = 0,
 	val loading: Boolean = false,
@@ -56,6 +63,10 @@ data class GroupState(
 data class NodesUiState(
 	val sources: List<NodeSource> = emptyList(),
 	val groups: List<NodeRepository.GroupSummary> = emptyList(),
+	val countries: List<NodeRepository.CountryCount> = emptyList(),
+	val country: String? = null,
+	val query: String = "",
+	val favouriteCount: Int = 0,
 	val totalConfigs: Int = 0,
 	val fetchedAt: Long = 0L,
 	val busy: String? = null,
@@ -86,6 +97,7 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 	val permissionIntent: StateFlow<Intent?> = _permissionIntent.asStateFlow()
 
 	private var groupLines: List<String> = emptyList()
+	private var lastCatalog: NodeRepository.Catalog? = null
 	private var pendingConnect: ProxyNode? = null
 	private var testJob: Job? = null
 	private var testAllJob: Job? = null
@@ -120,11 +132,14 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 	private suspend fun loadCatalog(showSpinner: Boolean) {
 		if (showSpinner) _state.update { it.copy(busy = "Reading saved configs") }
 		val catalog = repository.catalog()
+		lastCatalog = catalog
 		_state.update {
 			it.copy(
-				groups = catalog.groups(),
+				groups = catalog.groups(it.country),
+				countries = catalog.countryCounts(),
 				totalConfigs = catalog.total,
 				fetchedAt = catalog.fetchedAt,
+				favouriteCount = repository.favourites().size,
 				busy = null,
 			)
 		}
@@ -221,24 +236,95 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 
 	fun openGroup(
 		protocol: Protocol,
+		transport: String,
+		security: String,
 		autoTest: Boolean = false,
 	) {
 		testJob?.cancel()
 		groupLines = emptyList()
 		loadedRows = ArrayList()
-		_group.value = GroupState(protocol = protocol, loading = true)
+		val title = "$transport \u00b7 $security"
+		_group.value =
+			GroupState(
+				protocol = protocol,
+				mode = "group",
+				title = title,
+				transport = transport,
+				security = security,
+				loading = true,
+			)
 		viewModelScope.launch {
 			val catalog = repository.catalog()
-			groupLines = catalog.lines(protocol)
+			lastCatalog = catalog
+			groupLines = catalog.lines(protocol, transport, security, _state.value.country)
 			_group.update { it.copy(totalLines = groupLines.size) }
 			loadPage(protocol)
 			if (autoTest) testLoaded()
 		}
 	}
 
+	/** Opens one card from the list. */
+	fun openSummary(group: NodeRepository.GroupSummary) {
+		openGroup(group.protocol, group.transport, group.security)
+	}
+
 	/** Test from the group card: opens the group and measures it without another tap. */
-	fun testProtocol(protocol: Protocol) {
-		openGroup(protocol, autoTest = true)
+	fun testProtocol(group: NodeRepository.GroupSummary) {
+		openGroup(group.protocol, group.transport, group.security, autoTest = true)
+	}
+
+	/** Opens the starred configs as their own short list. */
+	fun openFavourites() {
+		testJob?.cancel()
+		groupLines = repository.favourites()
+		loadedRows = ArrayList()
+		_group.value = GroupState(mode = "favourites", title = "Favourites", loading = true)
+		viewModelScope.launch {
+			_group.update { it.copy(totalLines = groupLines.size) }
+			loadPage(null)
+		}
+	}
+
+	/** Searches every downloaded config, not only the open group. */
+	fun openSearch(query: String) {
+		val needle = query.trim()
+		_state.update { it.copy(query = needle) }
+		if (needle.length < 2) return
+		testJob?.cancel()
+		loadedRows = ArrayList()
+		groupLines = emptyList()
+		_group.value = GroupState(mode = "search", title = "Results for \"$needle\"", loading = true)
+		viewModelScope.launch {
+			val catalog = lastCatalog ?: repository.catalog().also { lastCatalog = it }
+			groupLines = catalog.search(needle, _state.value.country, 0, PAGE_SIZE)
+			_group.update { it.copy(totalLines = groupLines.size, loading = false) }
+			loadPage(null)
+		}
+	}
+
+	/** Stars or unstars a config and keeps the shortlist count current. */
+	fun toggleFavourite(row: NodeRow) {
+		repository.toggleFavourite(row.uri)
+		loadedRows = loadedRows.map { if (it.uri == row.uri) it.copy(favourite = !it.favourite) else it }.toMutableList()
+		_group.update { it.copy(rows = sortedRows()) }
+		_state.update { it.copy(favouriteCount = repository.favourites().size) }
+	}
+
+	/** Switches the country filter and recomputes the cards, keeping an open list in step. */
+	fun setCountry(country: String?) {
+		val catalog = lastCatalog ?: return
+		val current = _group.value
+		_state.update {
+			it.copy(country = country, groups = catalog.groups(country), favouriteCount = repository.favourites().size)
+		}
+		when (current.mode) {
+			"group" -> {
+				val protocol = current.protocol ?: return
+				openGroup(protocol, current.transport, current.security)
+			}
+			"search" -> openSearch(_state.value.query)
+			else -> Unit
+		}
 	}
 
 	/**
@@ -254,13 +340,15 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 			_state.update { it.copy(busy = null) }
 			return
 		}
-		val protocols = _state.value.groups.map { it.protocol }
-		if (protocols.isEmpty()) return
+		val cards = _state.value.groups
+		if (cards.isEmpty()) return
 		testAllJob =
 			viewModelScope.launch {
-				protocols.forEachIndexed { index, protocol ->
-					_state.update { it.copy(busy = "Testing ${protocol.label} · ${index + 1}/${protocols.size}") }
-					openGroup(protocol, autoTest = true)
+				cards.forEachIndexed { index, card ->
+					_state.update {
+						it.copy(busy = "Testing ${card.protocol.label} ${card.facet} · ${index + 1}/${cards.size}")
+					}
+					openGroup(card.protocol, card.transport, card.security, autoTest = true)
 					// openGroup loads first, then starts the test: wait for that test to finish
 					var waited = 0
 					while (waited < 180_000) {
@@ -275,12 +363,20 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 			}
 	}
 
-	private suspend fun loadPage(protocol: Protocol) {
+	private suspend fun loadPage(protocol: Protocol?) {
 		val current = _group.value
-		if (current.protocol != protocol) return
+		if (current.protocol != protocol && current.mode != "search" && current.mode != "favourites") return
 		val offset = loadedRows.size
 		_group.update { it.copy(loading = true) }
+		if (current.mode == "search" && offset >= groupLines.size) {
+			val catalog = lastCatalog
+			if (catalog != null) {
+				val more = catalog.search(_state.value.query, _state.value.country, offset, PAGE_SIZE)
+				groupLines = groupLines + more
+			}
+		}
 		val nodes = repository.page(groupLines, offset, PAGE_SIZE)
+		val favourites = repository.favourites()
 		val engineNames = ClashConfigBuilder.uniqueNames(loadedRows.map { it.toProxy() } + nodes)
 		val newRows = ArrayList<NodeRow>(nodes.size)
 		nodes.forEachIndexed { index, node ->
@@ -294,6 +390,7 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 					engineName = engineNames.getOrNull(offset + index),
 					transport = transportOf(node),
 					security = securityOf(node),
+					favourite = favourites.contains(node.uri),
 				),
 			)
 		}
@@ -332,9 +429,9 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 		}
 
 	fun loadMore() {
-		val protocol = _group.value.protocol ?: return
-		if (_group.value.loading || loadedRows.size >= groupLines.size) return
-		viewModelScope.launch { loadPage(protocol) }
+		val current = _group.value
+		if (current.mode.isEmpty() || current.loading) return
+		viewModelScope.launch { loadPage(current.protocol) }
 	}
 
 	fun connect(row: NodeRow) {
@@ -456,7 +553,11 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 					if (uri != null) {
 						loadedRows =
 							loadedRows.map {
-								if (it.uri == uri) it.copy(pingMs = measurement.pingMs, tested = true) else it
+								if (it.uri == uri) {
+									it.copy(pingMs = measurement.pingMs, tested = true, testedAt = System.currentTimeMillis())
+								} else {
+									it
+								}
 							}.toMutableList()
 					}
 					_group.update { it.copy(rows = sortedRows(), done = done) }
