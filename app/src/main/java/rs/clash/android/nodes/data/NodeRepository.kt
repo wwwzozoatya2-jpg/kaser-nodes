@@ -22,6 +22,8 @@ class NodeRepository(
 	data class GroupSummary(
 		val protocol: Protocol,
 		val count: Int,
+		/** The three biggest transport/security splits, as "WebSocket · REALITY 120 · ...". */
+		val facets: String = "",
 	)
 
 	data class Catalog(
@@ -35,9 +37,48 @@ class NodeRepository(
 
 		fun groups(): List<GroupSummary> =
 			Protocol.entries
-				.map { GroupSummary(it, count(it)) }
+				.map { GroupSummary(it, count(it), facetSummary(it)) }
 				.filter { it.count > 0 }
 				.sortedWith(compareBy({ it.protocol.order }))
+
+		/**
+		 * Transport and security as the feed spells them, counted without parsing every line: the
+		 * labels are read straight out of the URI, so a 170k-line feed costs one scan of its text.
+		 */
+		fun facetSummary(protocol: Protocol, limit: Int = 3): String {
+			val lines = byProtocol[protocol].orEmpty()
+			if (lines.isEmpty()) return ""
+			val counts = HashMap<String, Int>(8)
+			for (line in lines) {
+				val key = facetOf(line)
+				counts[key] = (counts[key] ?: 0) + 1
+			}
+			if (counts.size <= 1) return counts.keys.firstOrNull().orEmpty()
+			return counts.entries
+				.sortedByDescending { it.value }
+				.take(limit)
+				.joinToString("  ·  ") { "${it.key} ${it.value}" }
+		}
+
+		private fun facetOf(line: String): String {
+			val text = line.lowercase()
+			val transport = when {
+				text.contains("type=ws") || text.contains("\"net\":\"ws\"") -> "WebSocket"
+				text.contains("type=grpc") || text.contains("\"net\":\"grpc\"") -> "gRPC"
+				text.contains("type=http") || text.contains("type=h2") || text.contains("\"net\":\"h2\"") -> "HTTP"
+				text.contains("type=kcp") -> "mKCP"
+				text.contains("type=quic") -> "QUIC"
+				text.contains("type=xhttp") -> "XHTTP"
+				else -> "TCP"
+			}
+			val security = when {
+				text.contains("security=reality") || text.contains("\"security\":\"reality\"") -> "REALITY"
+				text.contains("security=tls") || text.contains("security=xtls") || text.contains("tls=1") ||
+					text.contains("\"tls\":\"tls\"") -> "TLS"
+				else -> "None"
+			}
+			return "$transport · $security"
+		}
 
 		fun lines(protocol: Protocol): List<String> = byProtocol[protocol].orEmpty()
 	}
