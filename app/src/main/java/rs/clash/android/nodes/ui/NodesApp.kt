@@ -155,6 +155,7 @@ fun NodesApp() {
 							onTestProtocol = vm::testProtocol,
 							onTestAll = vm::testAll,
 							onToggleSort = vm::toggleSort,
+							onSetConcurrency = vm::setTestConcurrency,
 							onConnect = vm::connect,
 							onDisconnect = vm::disconnect,
 							onCopy = copy,

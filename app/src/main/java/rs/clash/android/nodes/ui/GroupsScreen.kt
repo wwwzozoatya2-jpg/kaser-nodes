@@ -20,6 +20,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -54,6 +57,7 @@ fun GroupsScreen(
 	onTestProtocol: (NodeRepository.GroupSummary) -> Unit,
 	onTestAll: () -> Unit,
 	onToggleSort: () -> Unit,
+	onSetConcurrency: (Int) -> Unit,
 	onConnect: (NodeRow) -> Unit,
 	onDisconnect: () -> Unit,
 	onCopy: (String) -> Unit,
@@ -84,6 +88,7 @@ fun GroupsScreen(
 			onLoadMore = onLoadMore,
 			onTest = onTest,
 			onToggleSort = onToggleSort,
+			onSetConcurrency = onSetConcurrency,
 			onConnect = onConnect,
 			onDisconnect = onDisconnect,
 			onCopy = onCopy,
@@ -353,6 +358,7 @@ private fun GroupDetail(
 	onLoadMore: () -> Unit,
 	onTest: () -> Unit,
 	onToggleSort: () -> Unit,
+	onSetConcurrency: (Int) -> Unit,
 	onConnect: (NodeRow) -> Unit,
 	onDisconnect: () -> Unit,
 	onCopy: (String) -> Unit,
@@ -393,12 +399,21 @@ private fun GroupDetail(
 				CountryRow(state.countries, state.country, onCountry)
 			}
 			Spacer(Modifier.height(8.dp))
-			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+			var showRate by remember { mutableStateOf(false) }
+			val rate = if (group.testing && group.concurrency > 0) group.concurrency else state.testConcurrency
+			Row(
+				horizontalArrangement = Arrangement.spacedBy(8.dp),
+				modifier = Modifier.horizontalScroll(rememberScrollState()),
+			) {
 				PillButton(
 					text = if (group.testing) "Stop test" else "Test ${group.totalLines}",
 					filled = true,
 					enabled = group.totalLines > 0,
 					onClick = onTest,
+				)
+				PillButton(
+					text = "$rate at a time",
+					onClick = { showRate = true },
 				)
 				PillButton(
 					text = if (group.sortedFastestFirst) "Fastest first" else "Original order",
@@ -407,14 +422,21 @@ private fun GroupDetail(
 				PillButton(text = "Copy all", onClick = onCopyAll)
 				PillButton(text = "Share all", onClick = onShareAll)
 			}
+			if (showRate) {
+				ConcurrencyDialog(
+					current = rate,
+					warned = state.testConcurrencyWarned,
+					onDismiss = { showRate = false },
+					onPick = onSetConcurrency,
+				)
+			}
 			if (group.testing) {
 				Spacer(Modifier.height(10.dp))
 				Text(
 					text =
-						if (group.target > 0) {
-							"${group.phase} \u00b7 ${group.done}/${group.target}"
-						} else {
-							group.phase
+						buildString {
+							append(if (group.target > 0) "${group.phase} \u00b7 ${group.done}/${group.target}" else group.phase)
+							if (group.concurrency > 0) append(" \u00b7 ${group.concurrency} at a time")
 						},
 					style = MaterialTheme.typography.bodySmall,
 				)
@@ -607,4 +629,101 @@ private fun ageLabel(testedAt: Long): String {
 		minutes < 60L -> if (minutes > 30L) "stale \u00b7 ${minutes}m ago" else "${minutes}m ago"
 		else -> "stale \u00b7 ${minutes / 60L}h ago"
 	}
+}
+
+/** Picks how many configs the test probes at once, right where the test starts. */
+@Composable
+private fun ConcurrencyDialog(
+	current: Int,
+	warned: Boolean,
+	onDismiss: () -> Unit,
+	onPick: (Int) -> Unit,
+) {
+	var custom by remember { mutableStateOf("") }
+	var pending by remember { mutableStateOf<Int?>(null) }
+
+	fun choose(value: Int) {
+		if (value > 200 && !warned) {
+			pending = value
+		} else {
+			onPick(value)
+			onDismiss()
+		}
+	}
+
+	AlertDialog(
+		onDismissRequest = onDismiss,
+		title = { Text("Configs at a time") },
+		text = {
+			Column {
+				Text(
+					"The whole list is still tested. A higher number fills it in sooner and leans harder " +
+						"on the phone and the network.",
+					style = MaterialTheme.typography.bodySmall,
+				)
+				Spacer(Modifier.height(10.dp))
+				listOf(listOf(10, 50, 100), listOf(200, 500, 1000)).forEach { line ->
+					Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+						line.forEach { value ->
+							PillButton(
+								text = "$value",
+								filled = current == value,
+								onClick = { choose(value) },
+							)
+						}
+					}
+					Spacer(Modifier.height(8.dp))
+				}
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(8.dp),
+				) {
+					OutlinedTextField(
+						value = custom,
+						onValueChange = { custom = it.filter(Char::isDigit).take(4) },
+						label = { Text("Custom") },
+						singleLine = true,
+						modifier =
+							Modifier
+								.weight(1f)
+								.clip(RoundedCornerShape(12.dp)),
+					)
+					PillButton(
+						text = "Set",
+						enabled = (custom.toIntOrNull() ?: 0) > 0,
+						onClick = { custom.toIntOrNull()?.let { choose(it) } },
+					)
+				}
+				val warning = pending
+				if (warning != null) {
+					Spacer(Modifier.height(10.dp))
+					Text(
+						"$warning at once is a lot. It can be rough on the phone and on the network, " +
+							"and the core may run it in batches. It is your call.",
+						style = MaterialTheme.typography.bodySmall,
+						color = KaserPalette.Green,
+					)
+					Spacer(Modifier.height(6.dp))
+					Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+						PillButton(
+							text = "Use $warning",
+							filled = true,
+							onClick = {
+								onPick(warning)
+								onDismiss()
+							},
+						)
+						PillButton(text = "Cancel", onClick = { pending = null })
+					}
+				}
+				Spacer(Modifier.height(8.dp))
+				Text(
+					"Now: ${current} at a time",
+					style = MaterialTheme.typography.bodySmall,
+					color = KaserPalette.Green,
+				)
+			}
+		},
+		confirmButton = { PillButton(text = "Close", onClick = onDismiss) },
+	)
 }
