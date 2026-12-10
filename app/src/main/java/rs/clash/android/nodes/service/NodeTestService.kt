@@ -153,6 +153,8 @@ class NodeTestService : Service() {
 					var bestPing: Int? = null
 					var bestName = ""
 					val startedAt = System.currentTimeMillis()
+					// A tunnel that is already up is his, not ours: nothing in this run may restart it.
+					val connectedAtStart = AppData.vpn.session.value.running
 					NodeTestRunner.status.value =
 						NodeTestRunner.Status(
 							running = true,
@@ -190,7 +192,7 @@ class NodeTestService : Service() {
 							NodeTestRunner.Status(
 								running = true,
 								title = title,
-								phase = "Measuring ping",
+								phase = if (connectedAtStart) "Reachability only \u00b7 your connection stays up" else "Measuring ping",
 								done = done,
 								total = total,
 								bestPing = bestPing,
@@ -230,7 +232,14 @@ class NodeTestService : Service() {
 					val toMeasure = ArrayList<ProxyNode>(reachableNodes.size + engineOnly.size)
 					toMeasure.addAll(reachableNodes)
 					toMeasure.addAll(engineOnly)
-					for (batch in toMeasure.chunked(ENGINE_BATCH)) {
+					// Loading configs into the engine restarts the session, so it never happens while a
+					// tunnel is up: his connection stays exactly as it is, and the rows report what the
+					// reachability pass measured instead.
+					val measuringThroughEngine = !AppData.vpn.session.value.running
+					if (!measuringThroughEngine) {
+						for (node in reachableNodes) withContext(Dispatchers.Main) { record(node, reachable[node.uri]) }
+					}
+					for (batch in if (measuringThroughEngine) toMeasure.chunked(ENGINE_BATCH) else emptyList()) {
 						val prepared = connection.prepareEngine(batch)
 						if (!prepared.started) {
 							// Say what stopped it. A permission prompt is asked for out loud instead of
@@ -276,7 +285,7 @@ class NodeTestService : Service() {
 					// Speed is measured only for the quickest handful: the engine selects one config at a time.
 					val quickest = store.fastest(SPEED_SAMPLE)
 					val port = connection.mixedPort()
-					if (port != null && quickest.isNotEmpty()) {
+					if (measuringThroughEngine && port != null && quickest.isNotEmpty()) {
 						val quickNodes = ArrayList<ProxyNode>(quickest.size)
 						for (uri in quickest) ProxyUriParser.parseLine(uri)?.let { quickNodes.add(it) }
 						val prepared = connection.prepareEngine(quickNodes)
