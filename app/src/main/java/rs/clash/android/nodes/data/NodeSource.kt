@@ -89,6 +89,11 @@ class SourceStore(
 		get() = prefs.getInt(KEY_REFRESH_HOURS, 24)
 		set(value) = prefs.edit().putInt(KEY_REFRESH_HOURS, value.coerceIn(1, 168)).apply()
 
+	/** True once the user has seen the third-party node notice, so it is shown only once. */
+	var nodeNoticeSeen: Boolean
+		get() = prefs.getBoolean(KEY_NODE_NOTICE, false)
+		set(value) = prefs.edit().putBoolean(KEY_NODE_NOTICE, value).apply()
+
 	var allowLan: Boolean
 		get() = prefs.getBoolean(KEY_ALLOW_LAN, false)
 		set(value) = prefs.edit().putBoolean(KEY_ALLOW_LAN, value).apply()
@@ -127,6 +132,7 @@ class SourceStore(
 		private const val KEY_AUTO_REFRESH = "auto_refresh"
 		private const val KEY_REFRESH_HOURS = "refresh_hours"
 		private const val KEY_ALLOW_LAN = "allow_lan"
+		private const val KEY_NODE_NOTICE = "node_notice_seen"
 		private const val KEY_IPV6 = "ipv6"
 		private const val KEY_LAST_REFRESH = "last_refresh"
 		private const val KEY_LAST_COUNT = "last_count"
