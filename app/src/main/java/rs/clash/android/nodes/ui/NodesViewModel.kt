@@ -166,7 +166,19 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 		}
 		viewModelScope.launch {
 			AppData.vpn.session.collect { session ->
-				_state.update { it.copy(vpnRunning = session.running) }
+				// The running session is the one source of truth for connected/disconnected, so the
+				// row and the banner follow it instead of a message left behind by an earlier tap.
+				_state.update { current ->
+					if (!session.running && current.connectedUri != null) {
+						current.copy(vpnRunning = false, connectedUri = null, note = null)
+					} else {
+						current.copy(vpnRunning = session.running)
+					}
+				}
+				if (!session.running) {
+					loadedRows = loadedRows.map { it.copy(connected = false) }.toMutableList()
+					_group.update { it.copy(rows = loadedRows.toList()) }
+				}
 			}
 		}
 		viewModelScope.launch {
@@ -525,7 +537,7 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 					it.copy(
 						busy = null,
 						connectedUri = uri,
-						note = "Connected",
+						note = null,
 						error = null,
 					)
 				}
@@ -559,7 +571,7 @@ class NodesViewModel(application: Application) : AndroidViewModel(application) {
 	fun disconnect() {
 		viewModelScope.launch {
 			connection.stop()
-			_state.update { it.copy(connectedUri = null, note = "Disconnected") }
+			_state.update { it.copy(connectedUri = null, note = null) }
 			loadedRows = loadedRows.map { it.copy(connected = false) }.toMutableList()
 			_group.update { it.copy(rows = loadedRows.toList()) }
 		}
