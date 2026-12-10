@@ -166,13 +166,14 @@ class NodeConnection(
 	 * when it left a reason behind, a timeout when it stayed silent.
 	 */
 	private suspend fun awaitReady(vpn: VpnController): String? {
-		val started = withTimeoutOrNull(15_000) { vpn.session.first { it.running } }
+		val started = withTimeoutOrNull(20_000) { vpn.session.first { it.running } }
 		if (started == null) {
-			return engineReason() ?: "The VPN service did not start in 15 seconds"
+			return engineReason() ?: "The VPN service did not start in 20 seconds"
 		}
-		val settled = withTimeoutOrNull(45_000) { vpn.session.first { it.coreReady || !it.running } }
+		// A test batch carries thousands of configs, so the core is given room to load them.
+		val settled = withTimeoutOrNull(90_000) { vpn.session.first { it.coreReady || !it.running } }
 		if (settled == null) {
-			return engineReason() ?: "The engine did not report ready in 45 seconds"
+			return engineReason() ?: "The engine did not finish loading the configs in 90 seconds"
 		}
 		if (settled !is VpnSessionState.Ready) {
 			return engineReason() ?: "The engine stopped before it was ready"

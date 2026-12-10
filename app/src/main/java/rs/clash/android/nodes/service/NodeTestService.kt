@@ -54,7 +54,7 @@ class NodeTestService : Service() {
 		private const val EXTRA_TITLE = "title"
 		private const val EXTRA_CONCURRENCY = "concurrency"
 		/** Configs per engine session: the core is restarted with a fresh config for each batch. */
-		private const val ENGINE_BATCH = 1200
+		private const val ENGINE_BATCH = 4000
 		/** The core's own ceiling on probes in flight; above it the run is batched at this rate. */
 		private const val CORE_MAX_CONCURRENCY = 256
 		private const val SPEED_SAMPLE = 10
@@ -165,9 +165,15 @@ class NodeTestService : Service() {
 						if (nodes.isEmpty()) continue
 						val prepared = connection.prepareEngine(nodes)
 						if (!prepared.started) {
+							// Say what stopped it. A permission prompt is asked for out loud instead of
+							// ending the run with a sentence he cannot act on.
+							val permission = prepared.needsPermission
+							if (permission != null) {
+								runCatching { startActivity(permission.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+							}
 							NodeTestRunner.status.value =
 								NodeTestRunner.Status(
-									error = prepared.error ?: "The engine did not start",
+									error = prepared.error ?: if (permission != null) "Allow the VPN connection, then test again" else "The engine did not start",
 									title = title,
 									done = done,
 									total = total,
@@ -182,7 +188,8 @@ class NodeTestService : Service() {
 							val uri = byName[name]?.uri
 							if (uri != null) {
 								val at = System.currentTimeMillis()
-								if (measurement.pingMs != null) store.put(uri, pingMs = measurement.pingMs, at = at)
+								// A config that did not answer is stored too, so the row keeps saying so.
+								store.put(uri, pingMs = measurement.pingMs ?: -1, at = at)
 								NodeTestRunner.results.tryEmit(NodeTestRunner.Result(uri, measurement.pingMs, at))
 								val ping = measurement.pingMs
 								val previousBest = bestPing
