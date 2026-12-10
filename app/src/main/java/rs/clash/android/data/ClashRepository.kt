@@ -81,6 +81,13 @@ class FfiClashRepository(
 
 	override suspend fun getProxyDelay(name: String): Int = ffiCall { controller.getProxyDelay(name, null, null).delay }
 
+	/** Delay probe with an explicit test URL and timeout, used by the node tester. */
+	suspend fun getProxyDelay(
+		name: String,
+		url: String?,
+		timeoutMs: Int?,
+	): Int = ffiCall { controller.getProxyDelay(name, url, timeoutMs).delay }
+
 	override suspend fun selectProxy(
 		groupName: String,
 		proxyName: String,
