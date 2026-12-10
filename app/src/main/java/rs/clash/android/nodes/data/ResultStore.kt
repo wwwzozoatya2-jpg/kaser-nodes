@@ -36,6 +36,22 @@ class ResultStore(context: Context) {
 		prefs.edit().putString(key(uri), "${ping ?: -1}|${speed ?: -1.0}|$at").apply()
 	}
 
+	/** The quickest configs measured in the last couple of hours, fastest first. */
+	fun fastest(count: Int, withinMs: Long = 2 * 60 * 60 * 1000L): List<String> {
+		val now = System.currentTimeMillis()
+		return prefs.all.entries
+			.mapNotNull { (k, v) ->
+				val parts = (v as? String)?.split('|') ?: return@mapNotNull null
+				val ping = parts.getOrNull(0)?.toIntOrNull() ?: -1
+				val at = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+				if (ping <= 0 || now - at > withinMs) return@mapNotNull null
+				val uri = k.removePrefix("u:")
+				uri to ping
+			}.sortedBy { it.second }
+			.take(count)
+			.map { it.first }
+	}
+
 	private fun key(uri: String) = "u:$uri"
 
 	/** Drops the oldest measurements once the store grows past [keep]. */

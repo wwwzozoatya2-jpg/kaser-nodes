@@ -102,6 +102,16 @@ class SourceStore(
 		get() = prefs.getBoolean(KEY_IPV6, false)
 		set(value) = prefs.edit().putBoolean(KEY_IPV6, value).apply()
 
+	/** How many configs are probed at the same time. */
+	var testConcurrency: Int
+		get() = prefs.getInt(KEY_TEST_CONCURRENCY, 50)
+		set(value) = prefs.edit().putInt(KEY_TEST_CONCURRENCY, value.coerceIn(1, 2000)).apply()
+
+	/** True once the user has been warned that a very high number can be rough. */
+	var testConcurrencyWarned: Boolean
+		get() = prefs.getBoolean(KEY_TEST_CONCURRENCY_WARNED, false)
+		set(value) = prefs.edit().putBoolean(KEY_TEST_CONCURRENCY_WARNED, value).apply()
+
 	var lastRefreshAt: Long
 		get() = prefs.getLong(KEY_LAST_REFRESH, 0L)
 		set(value) = prefs.edit().putLong(KEY_LAST_REFRESH, value).apply()
@@ -134,6 +144,8 @@ class SourceStore(
 		private const val KEY_ALLOW_LAN = "allow_lan"
 		private const val KEY_NODE_NOTICE = "node_notice_seen"
 		private const val KEY_IPV6 = "ipv6"
+		private const val KEY_TEST_CONCURRENCY = "test_concurrency"
+		private const val KEY_TEST_CONCURRENCY_WARNED = "test_concurrency_warned"
 		private const val KEY_LAST_REFRESH = "last_refresh"
 		private const val KEY_LAST_COUNT = "last_count"
 	}
