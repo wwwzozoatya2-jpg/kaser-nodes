@@ -437,6 +437,7 @@ private fun GroupDetail(
 						buildString {
 							append(if (group.target > 0) "${group.phase} \u00b7 ${group.done}/${group.target}" else group.phase)
 							if (group.concurrency > 0) append(" \u00b7 ${group.concurrency} at a time")
+							if (group.perSecond > 0) append(" \u00b7 ${group.perSecond}/s")
 						},
 					style = MaterialTheme.typography.bodySmall,
 				)
