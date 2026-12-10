@@ -1,0 +1,470 @@
+package rs.clash.android.nodes.ui
+
+import android.app.Application
+import android.content.Intent
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.kaser.nodes.config.ClashConfigBuilder
+import com.kaser.nodes.config.Protocol
+import com.kaser.nodes.config.ProxyNode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import rs.clash.android.data.AppData
+import rs.clash.android.nodes.data.FeedFetcher
+import rs.clash.android.nodes.data.NodeRepository
+import rs.clash.android.nodes.data.NodeSource
+import rs.clash.android.nodes.data.SourceStore
+import rs.clash.android.nodes.net.NodeTester
+import rs.clash.android.nodes.service.NodeConnection
+
+/** One config as the list shows it. [engineName] is the name the engine knows it by. */
+data class NodeRow(
+	val uri: String,
+	val name: String,
+	val server: String,
+	val port: Int,
+	val protocol: Protocol,
+	val engineName: String?,
+	val pingMs: Int? = null,
+	val speedMbps: Double? = null,
+	val tested: Boolean = false,
+	val connected: Boolean = false,
+)
+
+data class GroupState(
+	val protocol: Protocol? = null,
+	val rows: List<NodeRow> = emptyList(),
+	val totalLines: Int = 0,
+	val loading: Boolean = false,
+	val testing: Boolean = false,
+	val phase: String = "",
+	val done: Int = 0,
+	val target: Int = 0,
+	val sortedFastestFirst: Boolean = false,
+)
+
+data class NodesUiState(
+	val sources: List<NodeSource> = emptyList(),
+	val groups: List<NodeRepository.GroupSummary> = emptyList(),
+	val totalConfigs: Int = 0,
+	val fetchedAt: Long = 0L,
+	val busy: String? = null,
+	val note: String? = null,
+	val error: String? = null,
+	val vpnRunning: Boolean = false,
+	val connectedUri: String? = null,
+	val autoRefresh: Boolean = true,
+	val refreshHours: Int = 24,
+	val allowLan: Boolean = false,
+	val ipv6: Boolean = false,
+)
+
+class NodesViewModel(application: Application) : AndroidViewModel(application) {
+	private val store = SourceStore(application)
+	private val repository = NodeRepository(application, store)
+	private val connection = NodeConnection(application)
+	private val tester = NodeTester(AppData.core)
+
+	private val _state = MutableStateFlow(NodesUiState())
+	val state: StateFlow<NodesUiState> = _state.asStateFlow()
+
+	private val _group = MutableStateFlow(GroupState())
+	val group: StateFlow<GroupState> = _group.asStateFlow()
+
+	private val _permissionIntent = MutableStateFlow<Intent?>(null)
+	val permissionIntent: StateFlow<Intent?> = _permissionIntent.asStateFlow()
+
+	private var groupLines: List<String> = emptyList()
+	private var pendingConnect: ProxyNode? = null
+	private var testJob: Job? = null
+	private var loadedRows: MutableList<NodeRow> = ArrayList()
+
+	init {
+		refreshSettings()
+		viewModelScope.launch {
+			AppData.vpn.session.collect { session ->
+				_state.update { it.copy(vpnRunning = session.running) }
+			}
+		}
+		viewModelScope.launch {
+			loadCatalog(showSpinner = true)
+			if (store.needsRefresh()) refreshAll()
+		}
+	}
+
+	private fun refreshSettings() {
+		_state.update {
+			it.copy(
+				sources = store.sources(),
+				autoRefresh = store.autoRefresh,
+				refreshHours = store.refreshHours,
+				allowLan = store.allowLan,
+				ipv6 = store.ipv6,
+			)
+		}
+	}
+
+	private suspend fun loadCatalog(showSpinner: Boolean) {
+		if (showSpinner) _state.update { it.copy(busy = "Reading saved configs") }
+		val catalog = repository.catalog()
+		_state.update {
+			it.copy(
+				groups = catalog.groups(),
+				totalConfigs = catalog.total,
+				fetchedAt = catalog.fetchedAt,
+				busy = null,
+			)
+		}
+		_group.update { it.copy(totalLines = catalog.count(it.protocol ?: Protocol.VLESS)) }
+		if (catalog.total == 0 && showSpinner) refreshAll()
+	}
+
+	fun refreshAll() {
+		if (_state.value.busy != null) return
+		viewModelScope.launch {
+			_state.update { it.copy(busy = "Refreshing sources", note = null, error = null) }
+			val outcome =
+				repository.refreshAll { index, total, label, progress ->
+					val detail =
+						progress.note
+							?: buildString {
+								append(progress.lines).append(" configs")
+								if (progress.part > 1) append(" · part ").append(progress.part)
+							}
+					_state.update { it.copy(busy = "Source $index/$total · $label · $detail") }
+				}
+			_state.update {
+				it.copy(
+					sources = outcome.sources,
+					busy = null,
+					note = if (outcome.failures.isEmpty()) "${outcome.totalLines} configs ready" else outcome.failures.first(),
+					error = null,
+				)
+			}
+			loadCatalog(showSpinner = false)
+		}
+	}
+
+	fun addSource(
+		label: String,
+		url: String,
+		expandParts: Boolean,
+	) {
+		val trimmed = url.trim()
+		if (trimmed.isEmpty()) return
+		val source =
+			NodeSource(
+				label = label.trim().ifEmpty { trimmed.substringAfterLast('/').ifEmpty { "Source" } },
+				url = trimmed,
+				expandParts = expandParts,
+			)
+		store.upsert(source)
+		refreshSettings()
+		viewModelScope.launch {
+			_state.update { it.copy(busy = "Fetching ${source.label}") }
+			val updated = repository.refresh(source) { progress ->
+				_state.update { state ->
+					state.copy(busy = "Fetching ${source.label} · ${progress.lines} configs")
+				}
+			}
+			store.upsert(updated)
+			_state.update {
+				it.copy(
+					sources = store.sources(),
+					busy = null,
+					note = updated.lastError ?: "${updated.lastCount} configs from ${updated.label}",
+					error = null,
+				)
+			}
+			store.lastRefreshAt = System.currentTimeMillis()
+			loadCatalog(showSpinner = false)
+		}
+	}
+
+	fun removeSource(id: String) {
+		store.remove(id)
+		refreshSettings()
+		viewModelScope.launch { loadCatalog(showSpinner = false) }
+	}
+
+	fun setSourceEnabled(
+		source: NodeSource,
+		enabled: Boolean,
+	) {
+		store.upsert(source.copy(enabled = enabled))
+		refreshSettings()
+		viewModelScope.launch { loadCatalog(showSpinner = false) }
+	}
+
+	fun openGroup(protocol: Protocol) {
+		testJob?.cancel()
+		groupLines = emptyList()
+		loadedRows = ArrayList()
+		_group.value = GroupState(protocol = protocol, loading = true)
+		viewModelScope.launch {
+			val catalog = repository.catalog()
+			groupLines = catalog.lines(protocol)
+			_group.update { it.copy(totalLines = groupLines.size) }
+			loadPage(protocol)
+		}
+	}
+
+	private suspend fun loadPage(protocol: Protocol) {
+		val current = _group.value
+		if (current.protocol != protocol) return
+		val offset = loadedRows.size
+		_group.update { it.copy(loading = true) }
+		val nodes = repository.page(groupLines, offset, PAGE_SIZE)
+		val engineNames = ClashConfigBuilder.uniqueNames(loadedRows.map { it.toProxy() } + nodes)
+		val newRows = ArrayList<NodeRow>(nodes.size)
+		nodes.forEachIndexed { index, node ->
+			newRows.add(
+				NodeRow(
+					uri = node.uri,
+					name = node.name,
+					server = node.server,
+					port = node.port,
+					protocol = node.protocol,
+					engineName = engineNames.getOrNull(offset + index),
+				),
+			)
+		}
+		loadedRows.addAll(newRows)
+		_group.update {
+			it.copy(
+				rows = loadedRows.toList(),
+				loading = false,
+			)
+		}
+	}
+
+	fun loadMore() {
+		val protocol = _group.value.protocol ?: return
+		if (_group.value.loading || loadedRows.size >= groupLines.size) return
+		viewModelScope.launch { loadPage(protocol) }
+	}
+
+	fun connect(row: NodeRow) {
+		viewModelScope.launch {
+			_state.update { it.copy(busy = "Connecting", error = null) }
+			val node = withContext(Dispatchers.Default) { com.kaser.nodes.config.ProxyUriParser.parseLine(row.uri) }
+			if (node == null || !node.connectable) {
+				_state.update { it.copy(busy = null, error = "This config cannot be run by the engine") }
+				return@launch
+			}
+			pendingConnect = node
+			val outcome = connection.connect(listOf(node), node.name)
+			finishConnect(row.uri, outcome)
+		}
+	}
+
+	private fun finishConnect(
+		uri: String,
+		outcome: NodeConnection.Outcome,
+	) {
+		when {
+			outcome.needsPermission != null -> {
+				_permissionIntent.value = outcome.needsPermission
+				_state.update { it.copy(busy = null) }
+			}
+			outcome.started -> {
+				_state.update {
+					it.copy(
+						busy = null,
+						connectedUri = uri,
+						note = "Connected",
+						error = null,
+					)
+				}
+				markConnected(uri)
+			}
+			else -> {
+				_state.update { it.copy(busy = null, error = outcome.error ?: "Could not connect") }
+			}
+		}
+	}
+
+	private fun markConnected(uri: String) {
+		loadedRows = loadedRows.map { it.copy(connected = it.uri == uri) }.toMutableList()
+		_group.update { it.copy(rows = loadedRows.toList()) }
+	}
+
+	fun onPermissionResult(granted: Boolean) {
+		_permissionIntent.value = null
+		val node = pendingConnect
+		if (!granted || node == null) {
+			_state.update { it.copy(busy = null, error = if (granted) null else "VPN permission was not granted") }
+			return
+		}
+		viewModelScope.launch {
+			_state.update { it.copy(busy = "Connecting") }
+			val outcome = connection.connect(listOf(node), node.name)
+			finishConnect(node.uri, outcome)
+		}
+	}
+
+	fun disconnect() {
+		viewModelScope.launch {
+			connection.stop()
+			_state.update { it.copy(connectedUri = null, note = "Disconnected") }
+			loadedRows = loadedRows.map { it.copy(connected = false) }.toMutableList()
+			_group.update { it.copy(rows = loadedRows.toList()) }
+		}
+	}
+
+	/** Delay-tests what is loaded, then measures speed for the quickest few. */
+	fun testLoaded() {
+		if (testJob?.isActive == true) {
+			testJob?.cancel()
+			_group.update { it.copy(testing = false, phase = "") }
+			return
+		}
+		val current = _group.value
+		val protocol = current.protocol ?: return
+		testJob =
+			viewModelScope.launch {
+				_group.update { it.copy(testing = true, phase = "Preparing engine", done = 0, target = 0) }
+				val nodes = withContext(Dispatchers.Default) {
+					loadedRows.mapNotNull { com.kaser.nodes.config.ProxyUriParser.parseLine(it.uri) }
+				}
+				val prepared = connection.prepareEngine(nodes)
+				if (!prepared.started) {
+					_group.update { it.copy(testing = false, phase = "") }
+					if (prepared.needsPermission != null) {
+						_permissionIntent.value = prepared.needsPermission
+						_state.update { it.copy(error = null) }
+					} else {
+						_state.update { it.copy(error = prepared.error ?: "Engine did not start") }
+					}
+					return@launch
+				}
+				val names = ClashConfigBuilder.uniqueNames(nodes)
+				val byName = HashMap<String, ProxyNode>(names.size)
+				nodes.forEachIndexed { index, node -> names.getOrNull(index)?.let { byName[it] = node } }
+				_group.update { it.copy(phase = "Measuring ping", target = names.size, done = 0) }
+				var done = 0
+				tester.pingAll(names) { name, measurement ->
+					done++
+					val uri = byName[name]?.uri
+					if (uri != null) {
+						loadedRows =
+							loadedRows.map {
+								if (it.uri == uri) it.copy(pingMs = measurement.pingMs, tested = true) else it
+							}.toMutableList()
+					}
+					_group.update { it.copy(rows = sortedRows(), done = done) }
+				}
+				val quickest =
+					loadedRows
+						.filter { it.pingMs != null }
+						.sortedBy { it.pingMs }
+						.take(SPEED_SAMPLE)
+				val port = connection.mixedPort()
+				if (port != null && quickest.isNotEmpty()) {
+					_group.update { it.copy(phase = "Measuring speed", done = 0, target = quickest.size) }
+					var speedDone = 0
+					val quickestNames = quickest.mapNotNull { row -> row.engineName?.let { row.uri to it } }
+					val nameToUri = quickestNames.toMap().entries.associate { (uri, engine) -> engine to uri }
+					tester.speedTest(
+						ClashConfigBuilder.DEFAULT_GROUP,
+						quickestNames.map { it.second },
+						port,
+					) { engineName, measurement ->
+						speedDone++
+						val uri = nameToUri[engineName]
+						if (uri != null && measurement.speedMbps != null) {
+							loadedRows =
+								loadedRows.map {
+									if (it.uri == uri) it.copy(speedMbps = measurement.speedMbps) else it
+								}.toMutableList()
+						}
+						_group.update {
+							it.copy(
+								rows = sortedRows(),
+								done = speedDone,
+								sortedFastestFirst = true,
+							)
+						}
+					}
+				}
+				_group.update { it.copy(testing = false, phase = "", sortedFastestFirst = true, rows = sortedRows()) }
+			}
+	}
+
+	fun toggleSort() {
+		_group.update { it.copy(sortedFastestFirst = !it.sortedFastestFirst, rows = sortedRows(!it.sortedFastestFirst)) }
+	}
+
+	fun closeGroup() {
+		testJob?.cancel()
+		groupLines = emptyList()
+		loadedRows = ArrayList()
+		_group.value = GroupState()
+	}
+
+	private fun sortedRows(fastestFirst: Boolean = _group.value.sortedFastestFirst): List<NodeRow> {
+		if (!fastestFirst) return loadedRows.toList()
+		val measured = loadedRows.filter { it.speedMbps != null }.sortedByDescending { it.speedMbps }
+		val pingOnly = loadedRows.filter { it.speedMbps == null && it.pingMs != null }.sortedBy { it.pingMs }
+		val untested = loadedRows.filter { it.speedMbps == null && it.pingMs == null }
+		return measured + pingOnly + untested
+	}
+
+	fun setAutoRefresh(enabled: Boolean) {
+		store.autoRefresh = enabled
+		refreshSettings()
+	}
+
+	fun setRefreshHours(hours: Int) {
+		store.refreshHours = hours
+		refreshSettings()
+	}
+
+	fun setAllowLan(enabled: Boolean) {
+		store.allowLan = enabled
+		refreshSettings()
+	}
+
+	fun setIpv6(enabled: Boolean) {
+		store.ipv6 = enabled
+		refreshSettings()
+	}
+
+	fun consumeNote() {
+		_state.update { it.copy(note = null) }
+	}
+
+	fun consumeError() {
+		_state.update { it.copy(error = null) }
+	}
+
+	/** Raw URIs of what is loaded, for copy-all and share-all. */
+	fun loadedUris(): List<String> = loadedRows.map { it.uri }
+
+	private fun NodeRow.toProxy(): ProxyNode =
+		ProxyNode(
+			protocol = protocol,
+			name = name,
+			server = server,
+			port = port,
+			uri = uri,
+			clash = LinkedHashMap(),
+		)
+
+	companion object {
+		const val PAGE_SIZE = 200
+		const val SPEED_SAMPLE = 8
+	}
+
+	internal fun feedProgressNote(progress: FeedFetcher.Progress): String =
+		buildString {
+			append(progress.lines).append(" configs")
+			if (progress.part > 1) append(" · part ").append(progress.part)
+		}
+}
