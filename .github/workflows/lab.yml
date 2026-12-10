@@ -77,7 +77,7 @@ jobs:
           echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
           echo "ANDROID_NDK=$ndk" >> "$GITHUB_ENV"
 
-      - uses: taiki-e/install-action@v2.90.11
+      - uses: taiki-e/install-action@v2.90.16
         with:
           tool: cargo-ndk,just,sccache
 
