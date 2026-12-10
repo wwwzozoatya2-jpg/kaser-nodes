@@ -1,0 +1,89 @@
+name: Build check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  RUSTC_BOOTSTRAP: "1"
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6.4.1
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        id: rust
+        with:
+          targets: aarch64-linux-android
+
+      - name: Setup Android SDK and NDK
+        run: |
+          sdk=$(sed -n 's/^clashCompileSdk=//p' gradle.properties)
+          minor=$(sed -n 's/^clashCompileSdkMinor=//p' gradle.properties)
+          platform="android-${sdk:?Missing clashCompileSdk}.${minor:?Missing clashCompileSdkMinor}"
+          if [[ ! -f "$ANDROID_HOME/platforms/$platform/android.jar" ]]; then
+            sdkmanager "platforms;$platform"
+          fi
+          revision=$(sed -n 's/^clashNdkVersion=//p' gradle.properties)
+          : "${revision:?Missing clashNdkVersion in gradle.properties}"
+          ndk="$ANDROID_HOME/ndk/$revision"
+          if [[ ! -f "$ndk/source.properties" ]]; then
+            sdkmanager "ndk;$revision"
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$ndk" >> "$GITHUB_ENV"
+
+      - uses: taiki-e/install-action@v2.90.11
+        with:
+          tool: cargo-ndk,just
+
+      - name: Restore the Cargo cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ runner.temp }}/cargo-target
+          key: nodes-ci-cargo-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('uniffi/Cargo.lock') }}
+
+      - name: Point Cargo at the cached target directory
+        run: echo "CARGO_BUILD_TARGET_DIR=$RUNNER_TEMP/cargo-target" >> "$GITHUB_ENV"
+
+      - name: Generate the Rust bindings
+        run: just generate-bindings --locked
+
+      - name: Unit tests for the config parser
+        run: ./gradlew --build-cache -PphoneArm64=true :app:testDebugUnitTest --tests 'com.kaser.nodes.config.*'
+
+      - name: Assemble the debug APK
+        run: ./gradlew --build-cache -PphoneArm64=true :app:assembleDebug
+
+      - name: Report the built APK
+        run: |
+          ls -la app/build/outputs/apk/debug/ || true
+          du -h app/build/outputs/apk/debug/*.apk || true
