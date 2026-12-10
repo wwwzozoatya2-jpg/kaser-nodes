@@ -15,7 +15,6 @@ plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
 
-rootProject.name = "clash-android"
+rootProject.name = "kaser-nodes"
 include(":app")
 include(":core")
-include(":traffic-test")
