@@ -44,7 +44,7 @@ class NodeTester(
 	suspend fun pingAll(
 		names: List<String>,
 		concurrency: Int = 50,
-		timeoutMs: Int = 2000,
+		timeoutMs: Int = 1500,
 		onEach: (name: String, measurement: Measurement) -> Unit,
 	): Int {
 		val size = concurrency.coerceAtLeast(1)
@@ -60,7 +60,7 @@ class NodeTester(
 								try {
 									// One call that never comes back must not hold the wave, and so the whole
 									// run, open: every probe settles on its own timeout.
-									val delay = withTimeoutOrNull(timeoutMs + 2_500L) { repository.getProxyDelay(name, PING_URL, timeoutMs) }
+									val delay = withTimeoutOrNull(timeoutMs + 1_000L) { repository.getProxyDelay(name, PING_URL, timeoutMs) }
 									when {
 										delay == null -> Measurement(error = "timeout")
 										delay <= 0 -> Measurement(error = "no reply")
