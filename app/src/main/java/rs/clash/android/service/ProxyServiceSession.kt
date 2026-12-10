@@ -34,6 +34,9 @@ internal class ProxyServiceSession(
 	companion object {
 		const val CONFIG = "session_config"
 		const val STOP = "rs.clash.android.STOP_VPN"
+
+		/** The last startup failure, in the service's own words, for the UI to read back. */
+		const val ENGINE_ERROR = "engine_error.txt"
 	}
 
 	private var job: Job? = null
@@ -122,6 +125,7 @@ internal class ProxyServiceSession(
 							}
 							settings
 						}
+					runCatching { File(service.filesDir, ENGINE_ERROR).delete() }
 					run(config) {
 						status = VpnSessionState.Ready(it.takeIf { port -> port > 0 })
 						sendState()
@@ -130,6 +134,11 @@ internal class ProxyServiceSession(
 					throw e
 				} catch (e: Exception) {
 					Log.e("clash", "Proxy startup or session failed", e)
+					runCatching {
+						File(service.filesDir, ENGINE_ERROR).writeText(
+							listOfNotNull(e.javaClass.simpleName, e.message).joinToString(": "),
+						)
+					}
 				} finally {
 					trafficJob?.cancel()
 					trafficJob = null
