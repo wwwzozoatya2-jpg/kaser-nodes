@@ -1,10 +1,12 @@
 package rs.clash.android.nodes.net
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import rs.clash.android.data.FfiClashRepository
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
@@ -56,8 +58,16 @@ class NodeTester(
 						async(Dispatchers.IO) {
 							val measurement =
 								try {
-									val delay = repository.getProxyDelay(name, PING_URL, timeoutMs)
-									if (delay <= 0) Measurement(error = "no reply") else Measurement(pingMs = delay)
+									// One call that never comes back must not hold the wave, and so the whole
+									// run, open: every probe settles on its own timeout.
+									val delay = withTimeoutOrNull(timeoutMs + 2_500L) { repository.getProxyDelay(name, PING_URL, timeoutMs) }
+									when {
+										delay == null -> Measurement(error = "timeout")
+										delay <= 0 -> Measurement(error = "no reply")
+										else -> Measurement(pingMs = delay)
+									}
+								} catch (e: CancellationException) {
+									throw e
 								} catch (e: Exception) {
 									Measurement(error = e.message ?: "failed")
 								}
