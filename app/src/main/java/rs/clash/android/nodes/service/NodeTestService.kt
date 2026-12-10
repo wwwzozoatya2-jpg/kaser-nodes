@@ -162,15 +162,17 @@ class NodeTestService : Service() {
 							concurrency = concurrency,
 							concurrencyNote = concurrencyNote,
 						)
-					// The probe opens the node's own connection from the phone's network, so it never
-					// depends on the tunnel, on the engine's URL test, or on the engine's resolver.
+					// First pass: does the node answer at all? A plain TCP connection plus the TLS
+					// handshake the config expects, made from the phone's own network, so the answer never
+					// depends on the tunnel, on the engine, or on any probe URL.
 					val prober = DirectProbe(applicationContext)
-					val direct = ArrayList<ProxyNode>(lines.size)
+					val allNodes = ArrayList<ProxyNode>(lines.size)
+					for (line in lines) ProxyUriParser.parseLine(line)?.let { allNodes.add(it) }
+					val direct = ArrayList<ProxyNode>(allNodes.size)
 					val engineOnly = ArrayList<ProxyNode>()
-					for (line in lines) {
-						val node = ProxyUriParser.parseLine(line) ?: continue
-						if (prober.supported(node)) direct.add(node) else engineOnly.add(node)
-					}
+					for (node in allNodes) if (prober.supported(node)) direct.add(node) else engineOnly.add(node)
+					val reachable = HashMap<String, Int>(direct.size)
+					val reachableNodes = ArrayList<ProxyNode>(direct.size)
 					suspend fun record(node: ProxyNode, pingMs: Int?) {
 						done++
 						val at = System.currentTimeMillis()
@@ -200,12 +202,35 @@ class NodeTestService : Service() {
 						notifyThrottled(done, total, bestPing, concurrency)
 					}
 					if (direct.isNotEmpty()) {
+						NodeTestRunner.status.value =
+							NodeTestRunner.Status(
+								running = true,
+								title = title,
+								phase = "Checking reachability",
+								done = done,
+								total = total,
+								concurrency = concurrency,
+								concurrencyNote = concurrencyNote,
+								perSecond = rate(done, startedAt),
+							)
 						prober.probeAll(direct, concurrency) { node, probe ->
-							withContext(Dispatchers.Main) { record(node, probe.pingMs) }
+							val ping = probe.pingMs
+							withContext(Dispatchers.Main) {
+								if (ping != null) {
+									reachable[node.uri] = ping
+									reachableNodes.add(node)
+								} else {
+									record(node, null)
+								}
+							}
 						}
 					}
-					// QUIC configs cannot answer a TCP handshake, so those still go through the engine.
-					for (batch in engineOnly.chunked(ENGINE_BATCH)) {
+					// Second pass: the configs that answered get a real request through the engine, so a
+					// number on a row means the node carries traffic and not only that its port is open.
+					val toMeasure = ArrayList<ProxyNode>(reachableNodes.size + engineOnly.size)
+					toMeasure.addAll(reachableNodes)
+					toMeasure.addAll(engineOnly)
+					for (batch in toMeasure.chunked(ENGINE_BATCH)) {
 						val prepared = connection.prepareEngine(batch)
 						if (!prepared.started) {
 							// Say what stopped it. A permission prompt is asked for out loud instead of
@@ -214,6 +239,8 @@ class NodeTestService : Service() {
 							if (permission != null) {
 								runCatching { startActivity(permission.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 							}
+							// Keep what the reachability pass found instead of throwing the run away.
+							for (node in batch) withContext(Dispatchers.Main) { record(node, reachable[node.uri]) }
 							NodeTestRunner.status.value =
 								NodeTestRunner.Status(
 									error = prepared.error ?: if (permission != null) "Allow the VPN connection, then test again" else "The engine did not start",
@@ -226,6 +253,19 @@ class NodeTestService : Service() {
 						val names = ClashConfigBuilder.uniqueNames(batch)
 						val byName = HashMap<String, ProxyNode>(names.size)
 						batch.forEachIndexed { index, node -> names.getOrNull(index)?.let { byName[it] = node } }
+						NodeTestRunner.status.value =
+							NodeTestRunner.Status(
+								running = true,
+								title = title,
+								phase = "Measuring ping",
+								done = done,
+								total = total,
+								bestPing = bestPing,
+								bestName = bestName,
+								concurrency = concurrency,
+								concurrencyNote = concurrencyNote,
+								perSecond = rate(done, startedAt),
+							)
 						tester.pingAll(names, concurrency = concurrency) { name, measurement ->
 							val node = byName[name]
 							if (node != null) {
