@@ -51,7 +51,6 @@ fun GroupsScreen(
 	onCloseGroup: () -> Unit,
 	onLoadMore: () -> Unit,
 	onTest: () -> Unit,
-	onTestWhole: () -> Unit,
 	onTestProtocol: (NodeRepository.GroupSummary) -> Unit,
 	onTestAll: () -> Unit,
 	onToggleSort: () -> Unit,
@@ -84,7 +83,6 @@ fun GroupsScreen(
 			onCloseGroup = onCloseGroup,
 			onLoadMore = onLoadMore,
 			onTest = onTest,
-			onTestWhole = onTestWhole,
 			onToggleSort = onToggleSort,
 			onConnect = onConnect,
 			onDisconnect = onDisconnect,
@@ -354,7 +352,6 @@ private fun GroupDetail(
 	onCloseGroup: () -> Unit,
 	onLoadMore: () -> Unit,
 	onTest: () -> Unit,
-	onTestWhole: () -> Unit,
 	onToggleSort: () -> Unit,
 	onConnect: (NodeRow) -> Unit,
 	onDisconnect: () -> Unit,
@@ -398,14 +395,11 @@ private fun GroupDetail(
 			Spacer(Modifier.height(8.dp))
 			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 				PillButton(
-					text = if (group.testing) "Stop test" else "Test ${group.rows.size}",
+					text = if (group.testing) "Stop test" else "Test ${group.totalLines}",
 					filled = true,
-					enabled = group.rows.isNotEmpty(),
+					enabled = group.totalLines > 0,
 					onClick = onTest,
 				)
-				if (!group.testing && group.totalLines > group.rows.size) {
-					PillButton(text = "Test all ${minOf(group.totalLines, 600)}", onClick = onTestWhole)
-				}
 				PillButton(
 					text = if (group.sortedFastestFirst) "Fastest first" else "Original order",
 					onClick = onToggleSort,

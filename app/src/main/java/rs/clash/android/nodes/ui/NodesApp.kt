@@ -130,7 +130,6 @@ fun NodesApp() {
 							onCloseGroup = vm::closeGroup,
 							onLoadMore = vm::loadMore,
 							onTest = vm::testLoaded,
-							onTestWhole = vm::testWholeGroup,
 							onTestProtocol = vm::testProtocol,
 							onTestAll = vm::testAll,
 							onToggleSort = vm::toggleSort,
@@ -153,6 +152,7 @@ fun NodesApp() {
 							onSetRefreshHours = vm::setRefreshHours,
 							onSetAllowLan = vm::setAllowLan,
 							onSetIpv6 = vm::setIpv6,
+							onSetConcurrency = vm::setTestConcurrency,
 						)
 				}
 			}
