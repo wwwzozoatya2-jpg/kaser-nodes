@@ -188,7 +188,7 @@ dependencies {
 	implementation(libs.compose.destinations.core)
 
 	// Daily feed refresh.
-	implementation("androidx.work:work-runtime-ktx:2.10.0")
+	implementation("androidx.work:work-runtime-ktx:2.12.0")
 
 	ksp(libs.compose.destinations.ksp)
 
